@@ -628,7 +628,7 @@ EOF
 
 # Associative array: package stem -> upstream URL
 # Only packages consumed by the build sequence are listed.
-# URLs are canonical upstream mirrors — replace to point at a local mirror.
+# URLs are official upstream mirrors — replace to point at a local mirror.
 declare -A A_SRC_URL=(
     [binutils]="https://ftp.gnu.org/gnu/binutils/${v_binutils}.tar.xz"
     [linux]="https://cdn.kernel.org/pub/linux/kernel/v7.x/${v_linux}.tar.xz"
