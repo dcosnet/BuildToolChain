@@ -23,8 +23,8 @@ produce target binaries — every target has its own dedicated cross-toolchain.
 
 ### Table-Driven Target Registry
 
-All 19 targets are defined in a single associative array
-(`BTC_TARGETS[]`). Each entry specifies ten fields in pipe-delimited format:
+All 22 targets are defined in a single associative array
+(`BTC_TARGETS[]`). Each entry specifies eleven fields in pipe-delimited format:
 
     arch|multilib_arch|march|ISA|abi|libc|endian|family|description|min_kernel|gcc_extra
 
@@ -44,11 +44,16 @@ toolchain is packaged into its golden image tarball.
 Every binary produced by a BTC-built toolchain carries two immutable
 identifiers:
 
-1. **ELF `.note.BTC` section** — note name "BTC", note type 0xB7C (vendor),
-   containing a pipe-delimited string with org, version, target, march, ISA,
-   and a bare hex SHA-256 hash of the source tarball.
-2. **Extended attributes (xattr)** — the same stamp data is written to
-   `user.btc.stamp` on the binary file.
+1. **ELF `.note.BTC` section** — note name "DCOSNET", note type 0xB7C
+   (vendor-specific), containing a pipe-delimited string with org, kernel
+   version, target ID, march, ISA, sys_label, build stage, signature tier,
+   and the active signature token.
+2. **Extended attributes (xattr)** — four attributes written to the
+   binary file:
+   - `user.btc.identity`  — `BTC-<SYS_LABEL>-<v_linux>-<sig_tier>`
+   - `user.btc.hash`       — SHA-256 of the stamped binary
+   - `user.btc.sig.tier`  — `poly` | `tpm` | `cluster`
+   - `user.btc.sig.token` — the active signature token
 
 These stamps allow any binary to be traced back to the exact build environment,
 toolchain version, and source tree that produced it.
@@ -77,19 +82,29 @@ determines the optimization flags passed to GCC:
 | TILE         | tilegx                                        | (arch set per target)              |
 
 The SSE4_2 tier exists because Intel Atom and AMD APU low-power cores lack
-AVX support. GCC is configured with `--with-arch=<march>` and
-`--with-cpu=<march>` in both Stage 1 and Stage 2 to ensure the cross-compiler
-defaults to the correct target microarchitecture.
+AVX support. GCC is configured with `--with-arch=<march>` in both Stage 1
+and Stage 2 to ensure the cross-compiler defaults to the correct target
+microarchitecture. `--with-cpu=<march>` is added for x86_64 targets only —
+ARM, MIPS, and TILE backends reject `--with-cpu=<arch>` (they want a CPU
+name like `cortex-a9`, not an architecture name like `armv7-a`) and instead
+carry their per-target `--with-*` hints via `BTC_T_GCC_EXTRA`.
 
 ## LFS Base Standards
 
-BTC.sh follows Linux From Scratch 13.0 stable (released 2024-09-01):
+BTC.sh follows Linux From Scratch 13.0 stable (released 2024-09-01), bumped
+forward to the latest point releases actually downloadable from upstream
+mirrors as of v0.4.2:
 
-- Binutils 2.46
-- GCC 14.2.0
-- Glibc 2.41
-- musl 1.2.5
-- Linux kernel headers (matched to target `min_kernel`)
+- Binutils 2.46.1  (LFS 13.0 ships 2.46)
+- GCC 15.3.0       (LFS 13.0 ships 14.2.0; bumped to 15.3.0 for znver4 /
+                    sierraforest march support and GCC 15 stricter
+                    const-correctness — requires `-Wno-error` for
+                    libxcrypt 4.5.2, which `f_libxcrypt()` already passes)
+- Glibc 2.43       (LFS 13.0 ships 2.41)
+- musl 1.2.6       (LFS 13.0 ships 1.2.5)
+- Linux 7.1.7      (latest 7.1.x point release; LFS 13.0 ships 6.10)
+- Tile-Gx override: Linux 5.4.302 LTS + GCC 10.3.0 (mainline dropped
+                    tile in Linux 5.9 / GCC 12)
 
 ## C Library Selection Rationale
 
@@ -115,9 +130,12 @@ attribution purposes and are not directly incorporated into the script:
 
 ## Source Cache Policy
 
-BTC.sh caches all downloaded source tarballs locally to avoid placing
-unnecessary load on upstream hosting infrastructure. Automated bulk downloads
-should be rate-limited and sources retained after initial fetch.
+BTC.sh caches all downloaded source tarballs locally under `/opt/BTC/src/`
+to avoid placing unnecessary load on upstream hosting infrastructure.
+Automated bulk downloads should be rate-limited and sources retained after
+initial fetch. The cache is reused across builds; the integrity check in
+`_archive_sane()` automatically discards and re-fetches corrupted archives
+on the next run.
 
 ## License
 

@@ -1,6 +1,6 @@
-# BTC Quickstart — Version 0.4.1
+# BTC Quickstart — Version 0.4.2
 
-A guide to building your first cross-toolchain with BTC.sh .
+A guide to building your first cross-toolchain with BTC.sh.
 
 ## 1. Prerequisites
 
@@ -19,17 +19,17 @@ executes in four phases:
    available RAM to prevent LTO thrashing. The target registry is loaded.
 2. **Setup** — A volatile cleanroom (ramfs) is provisioned at the configured
    mount point. Source tarballs are verified against their SHA-256 checksums.
-3. **STOP USING THIS WORD >>>Build** — Core components are built sequentially:
+3. **Build** — Core components are built sequentially:
    Binutils → Kernel Headers → GCC Stage 1 → C Library (glibc or musl) → GCC Stage 2 → Kernel.
-   Both GCC stages are configured with `--with-arch=<march>` and `--with-cpu=<march>`
-   to default to the target microarchitecture.
+   Both GCC stages are configured with `--with-arch=<march>` (and `--with-cpu=<march>`
+   for x86_64 targets only) to default to the target microarchitecture.
 4. **Package** — The resulting cross-toolchain is compressed into a golden
    image tarball. A manifest JSON sidecar and forensic ELF stamp are applied.
 
 ## 3. Build a Cross-Toolchain
 
 ```bash
-# List all 19 available targets
+# List all 22 available targets
 sudo ./BTC.sh --list
 
 # Build a cross-toolchain for AMD Zen3 (Ryzen 5000 / EPYC Milan)
@@ -48,18 +48,20 @@ sudo ./BTC.sh --native
 ## 4. Verify the Golden Image
 
 After a successful build, the golden image tarball and its manifest are written
-to `/opt/BTC/releases/`:
+directly to `/opt/BTC/` (the manifest uses the `${SYS_LABEL}-manifest.json`
+naming convention; the golden image uses `${SYS_LABEL}-toolchain-golden.tar.xz`):
 
 ```bash
 # List available golden images
-ls -la /opt/BTC/releases/
+ls -la /opt/BTC/*-toolchain-golden.tar.xz /opt/BTC/*-manifest.json
 
 # Inspect the manifest
-cat /opt/BTC/releases/DCOSNET-amd-znver3-AVX2-CROSS-toolchain-manifest.json
+cat /opt/BTC/DCOSNET-AMD-ZNVER3-AVX2-CROSS-manifest.json
 ```
 
 The manifest contains structured metadata: target ID, architecture, C library,
-microarchitecture, ISA tier, cross-compiler triple, and build timestamps.
+microarchitecture, ISA tier, cross-compiler triple, signature tier, and build
+configuration flags.
 
 ## 5. Forensic Stamp Verification
 
@@ -68,10 +70,10 @@ section. Verify it:
 
 ```bash
 # Read the ELF note
-readelf -n /path/to/binary | grep -A5 BTC
+readelf -n /path/to/binary | grep -A5 DCOSNET
 
-# Read the xattr stamp
-getfattr -d user.btc.stamp /path/to/binary
+# Read the four xattr stamps
+getfattr -d user.btc.identity,user.btc.hash,user.btc.sig.tier,user.btc.sig.token /path/to/binary
 ```
 
 ## 6. Integration with Sorcery-Go and Fester
@@ -84,7 +86,7 @@ LDFLAGS), and verifies stamps on build outputs.
 
 ## 7. Source Cache
 
-BTC.sh caches downloaded source tarballs in `/opt/BTC/sources/`. If a tarball
-is already present and its checksum matches, it is not re-downloaded. Keep the
-cache directory intact between builds to avoid unnecessary load on upstream
-mirrors.
+BTC.sh caches downloaded source tarballs in `/opt/BTC/src/`. If a tarball
+is already present and its integrity check passes, it is not re-downloaded.
+Keep the cache directory intact between builds to avoid unnecessary load on
+upstream mirrors.
