@@ -1,17 +1,17 @@
 #!/bin/bash
 # cleanup.sh — post-build janitor for BTC.sh
 #
-# Removes the volatile cleanroom, unmounts the ramfs, and re-stages a fresh
+# Removes the volatile cleanroom, unmounts the tmpfs, and re-stages a fresh
 # BTC.sh copy under /opt/BTC/BTC-<version>/ ready to be invoked.
 #
 # Usage:
 #   ./cleanup.sh                       # uses BTC_VERSION from BTC.sh auto-detect
 #   ./cleanup.sh <target_id>          # e.g. ./cleanup.sh haswell
-#   ./cleanup.sh <target_id> <ver>    # e.g. ./cleanup.sh haswell 0.4.2
+#   ./cleanup.sh <target_id> <ver>    # e.g. ./cleanup.sh haswell 0.4.3
 #
 # Defaults:
 #   target_id = haswell           (matches the original cleanup.sh behavior)
-#   version   = read from BTC.sh  (falls back to 0.4.2)
+#   version   = read from BTC.sh  (falls back to 0.4.3)
 #
 # NOTE: this script must be run on the target machine AFTER the BTC.sh build
 # host has produced the golden image. It does NOT rebuild anything — it
@@ -32,7 +32,7 @@ TARGET_ID="${1:-haswell}"
 # --- Resolve BTC_VERSION -------------------------------------------------
 # Prefer an explicit second arg, otherwise parse it out of the BTC.sh
 # sitting next to this script so the cleanup tracks the deployed version
-# automatically. Falls back to 0.4.2 if neither is available.
+# automatically. Falls back to 0.4.3 if neither is available.
 BTC_VERSION="${2:-}"
 if [[ -z "${BTC_VERSION}" ]]; then
     SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -42,7 +42,7 @@ if [[ -z "${BTC_VERSION}" ]]; then
                        | sed -E 's/^readonly BTC_VERSION="([^"]+)".*$/\1/' || true)"
     fi
 fi
-BTC_VERSION="${BTC_VERSION:-0.4.2}"
+BTC_VERSION="${BTC_VERSION:-0.4.3}"
 
 # --- Derive SYS_LABEL the same way BTC.sh does ---------------------------
 # For native x86_64 builds BTC.sh produces SYS_LABEL=DCOSNET-<ID>-<ISA>-LTO.
@@ -99,7 +99,7 @@ echo ">> [CLEANUP] target_id=${TARGET_ID}  version=${BTC_VERSION}  sys_label=${S
 cd "${BTC_ARCHIVE}"
 rm -rf "BTC-${BTC_VERSION}"
 
-# Lazy-unmount the ramfs cleanroom (in case a previous run crashed mid-build).
+# Lazy-unmount the tmpfs cleanroom (in case a previous run crashed mid-build).
 umount -l "${SOURCES_ACTIVE}" 2>/dev/null || true
 
 # Remove the target-specific cleanroom directory and its logs.

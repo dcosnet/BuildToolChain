@@ -34,9 +34,9 @@ assignment — no control-flow changes.
 
 ### Volatile Cleanroom Compilation
 
-All compilation occurs in a ramfs mount. This provides zero I/O wear on host
-storage and guarantees a pristine build environment on every invocation. The
-ramfs is mounted at the start of the build phase and unmounted after the
+All compilation occurs in a size-capped tmpfs mount. This provides zero I/O
+wear on host storage and guarantees a pristine build environment on every
+invocation. The tmpfs is mounted at the start of the build phase and unmounted after the
 toolchain is packaged into its golden image tarball.
 
 ### Silicon Identity (Forensic Stamping)

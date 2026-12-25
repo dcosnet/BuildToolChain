@@ -1,9 +1,9 @@
 # BTC.sh (Build Tool Chain)
-## Version 0.4.1
+## Version 0.4.3
 
 BTC.sh is a bare-metal, cleanroom toolchain generation engine designed for
 independent infrastructure. It produces hardened, microarchitecture-optimized
-cross-toolchains across 19 target configurations spanning Intel, AMD, ARM,
+cross-toolchains across 22 target configurations spanning Intel, AMD, ARM,
 MIPS, and Tilera TILE-Gx processors.
 
 The project treats the build process as a forensic exercise: it does not simply
@@ -13,16 +13,18 @@ the build's health via integrated thermal and entropy sentinels.
 
 ## Cross-Compilation Targets
 
-BTC.sh 0.4.0 supports 19 targets organized into five families. Target selection is
+BTC.sh 0.4.3 supports 22 targets organized into five families. Target selection is
 driven by an associative array registry — a table-driven design following PEP
 868 and MISRA conventions.
 
-### Intel HEDT / Server (5 targets)
+### Intel HEDT / Server (7 targets)
 
 | Target ID         | Microarchitecture   | ISA    | C Library | Description                                      |
 |--------------------|----------------------|--------|-----------|--------------------------------------------------|
 | `haswell`          | haswell              | AVX2   | glibc     | Intel Haswell (Core i7-4xxx / Xeon E5 v3)       |
 | `haswell-ep`       | haswell              | AVX2   | glibc     | Intel Haswell-EP X99 (Xeon E5/E7 v3)            |
+| `broadwell`        | broadwell            | AVX2   | glibc     | Intel Broadwell (Core i7-5xxx / Xeon E5 v4)      |
+| `broadwell-ep`     | broadwell            | AVX2   | glibc     | Intel Broadwell-EP (Xeon E5-2600 v4 / E7-4800 v4) |
 | `skylake`          | skylake              | AVX2   | glibc     | Intel Skylake (Core i7-6xxx / Xeon v5)          |
 | `skylake-x`        | skylake-avx512       | AVX512 | glibc     | Intel Skylake-X X299 (i9-7xxx / Xeon Scalable)  |
 | `skylake-server`   | skylake-server       | AVX512 | glibc     | Intel Skylake-Server (Xeon SP 1st/2nd Gen)       |
@@ -54,7 +56,7 @@ driven by an associative array registry — a table-driven design following PEP
 | `atom-tremont`       | tremont            | SSE4_2  | glibc     | Atom Tremont — Elkhart Lake (x6000E series)               |
 | `atom-sierraforest`  | sierraforest       | SSE4_2  | glibc     | Atom Sierra Forest — x7000RE E-core cluster               |
 
-### Embedded / Non-x86 (2 targets)
+### Embedded / Non-x86 (3 targets)
 
 | Target ID  | Architecture | Microarchitecture | ISA    | C Library | Description                                         |
 |------------|--------------|--------------------|--------|-----------|-----------------------------------------------------|
@@ -104,7 +106,7 @@ an immutable ELF note (`.note.BTC`, note type vendor type 0xB7C) and an extended
 filesystem attribute (`user.btc.stamp`) linking the binary to the specific
 hardware, toolchain version, and build environment that created it.
 
-**Volatile Cleanroom.** All compilation occurs in a ramfs mount, ensuring zero
+**Volatile Cleanroom.** All compilation occurs in a tmpfs mount (size-capped, 12 GB by default), ensuring zero
 I/O wear on host hardware and a pristine build environment on every invocation.
 
 **Thermal Sentinel.** Integrated telemetry loops prevent thermal runaway and
@@ -121,8 +123,8 @@ logic from proprietary SaaS capture.
 
 - A standard Linux host (Debian, Arch, Fedora, Source Mage, etc.) with a
   working native GCC toolchain.
-- Root (EUID 0) is required for ramfs mounting and xattr stamping.
-- Sufficient RAM for the ramfs build environment (8 GB minimum recommended
+- Root (EUID 0) is required for tmpfs mounting and xattr stamping.
+- Sufficient RAM for the tmpfs build environment (8 GB minimum recommended
   for x86_64 targets; 4 GB for embedded targets).
 - Persistent storage at `/opt/BTC` for logs, release archives, and cached
   source tarballs.

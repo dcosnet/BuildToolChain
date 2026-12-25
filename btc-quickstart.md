@@ -1,4 +1,4 @@
-# BTC Quickstart — Version 0.4.2
+# BTC Quickstart — Version 0.4.3
 
 A guide to building your first cross-toolchain with BTC.sh.
 
@@ -7,7 +7,7 @@ A guide to building your first cross-toolchain with BTC.sh.
 | Requirement | Details |
 |-------------|---------|
 | Host OS     | Any Linux distribution with native GCC (Debian, Arch, Fedora, Source Mage, etc.) |
-| Permissions | Root (EUID 0) — required for ramfs mounting and forensic xattr stamping |
+| Permissions | Root (EUID 0) — required for tmpfs mounting and forensic xattr stamping |
 | Storage     | `/opt/BTC` — persistent location for logs, golden image tarballs, and source cache |
 | RAM         | 8 GB minimum for x86_64 targets; 4 GB for ARM/MIPS/TILE targets |
 
@@ -17,14 +17,19 @@ executes in four phases:
 
 1. **Probe** — Silicon topology is scanned. Thread counts are computed from
    available RAM to prevent LTO thrashing. The target registry is loaded.
-2. **Setup** — A volatile cleanroom (ramfs) is provisioned at the configured
+2. **Setup** — A volatile cleanroom (tmpfs) is provisioned at the configured
    mount point. Source tarballs are verified against their SHA-256 checksums.
 3. **Build** — Core components are built sequentially:
    Binutils → Kernel Headers → GCC Stage 1 → C Library (glibc or musl) → GCC Stage 2 → Kernel.
    Both GCC stages are configured with `--with-arch=<march>` (and `--with-cpu=<march>`
    for x86_64 targets only) to default to the target microarchitecture.
-4. **Package** — The resulting cross-toolchain is compressed into a golden
-   image tarball. A manifest JSON sidecar and forensic ELF stamp are applied.
+4. **Stamp and strip** — Every ELF executable of the toolchain (including
+   gcc's `cc1`/`cc1plus`/`lto1` under `usr/libexec`) gets the `.note.BTC`
+   stamp and is stripped; its debug info goes to
+   `/opt/BTC/symbols/<SYS_LABEL>/<path>.debug`. If any executable cannot be
+   processed the run stops here and names it — no image is written.
+5. **Package** — The stamped, stripped tree is compressed into the golden
+   image tarball (xattr stamps included) next to a manifest JSON sidecar.
 
 ## 3. Build a Cross-Toolchain
 
@@ -65,16 +70,28 @@ configuration flags.
 
 ## 5. Forensic Stamp Verification
 
-Any binary compiled with a BTC-built toolchain carries the `.note.BTC` ELF
-section. Verify it:
+Every executable of a BTC-built toolchain (gcc, cc1, as, ld, ...) carries the
+`.note.BTC` ELF section. Extract the image with `--xattrs` to keep the
+filesystem stamps too:
 
 ```bash
+mkdir -p /opt/BTC/DCOSNET-HASWELL-AVX2-LTO
+tar --xattrs --xattrs-include='user.btc.*' -xJf \
+    /opt/BTC/DCOSNET-HASWELL-AVX2-LTO-toolchain-golden.tar.xz \
+    -C /opt/BTC/DCOSNET-HASWELL-AVX2-LTO
+
 # Read the ELF note
-readelf -n /path/to/binary | grep -A5 DCOSNET
+readelf -n /opt/BTC/DCOSNET-HASWELL-AVX2-LTO/usr/bin/x86_64-dcosnet-linux-gnu-gcc | grep -A3 DCOSNET
 
 # Read the four xattr stamps
-getfattr -d user.btc.identity,user.btc.hash,user.btc.sig.tier,user.btc.sig.token /path/to/binary
+getfattr -d -m '^user\.btc\.' /opt/BTC/DCOSNET-HASWELL-AVX2-LTO/usr/bin/x86_64-dcosnet-linux-gnu-gcc
 ```
+
+The image is the release toolchain (stripped). To debug a toolchain crash,
+point gdb at the split symbols: each binary's `.gnu_debuglink` names
+`<file>.debug`, found under `/opt/BTC/symbols/<SYS_LABEL>/` at the binary's
+path inside the image (`set debug-file-directory`, or copy the `.debug` file
+next to the binary).
 
 ## 6. Integration with Sorcery-Go and Fester
 

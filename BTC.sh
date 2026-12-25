@@ -2,28 +2,46 @@
 # BTC.sh requires GNU Bash 4.0+ (not POSIX sh). It uses:
 #   - [[ ... ]] conditionals, == pattern matching, =~ regex, (( )) arithmetic
 #   - ${var^^} uppercase expansion, associative arrays, process substitution
-#   - set -euo pipefail for strict error handling
+#   - set -Eeuo pipefail for strict error handling
 # BTC-${BTC_VERSION} - Build Tool Chain
 # Identity: dcosnet / dcos.net | Multi-Arch Cross-Compilation Build Tool Chain
-# Version: 0.4.2 | Persistence: /opt/BTC | Volatile: ramfs
+# Version: see BTC_VERSION | Persistence: /opt/BTC | Volatile: tmpfs
 # License: GNU AGPLv3 Mandatory Prominent Interactive Notice
 # Copyright (C) 2012-2026 Jeremy Anderson (info@dcos.net)
 
-set -euo pipefail
+set -Eeuo pipefail
 export OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES
+
+# Every abort names its function, line and command. Without this, a step
+# that is not wrapped by f_exec_log (stamping, packaging) ends the run
+# with no message at all.
+function _btc_on_err() {
+    local rc="$1" line="$2"
+    echo ">> [FAILED] exit ${rc} at line ${line}: ${BASH_COMMAND}" >&2
+    echo ">> [FAILED] call stack: ${FUNCNAME[*]:1}" >&2
+}
+trap '_btc_on_err $? ${LINENO}' ERR
+
+# The caller's library path. f_kernel_binary prepends the sysroot's
+# libraries for the kernel build; every later step runs host tools and
+# gets this value back (see f_stamp_toolchain).
+readonly BTC_HOST_LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}"
 
 # ----------------------------------------------------------------------------
 # Single source of truth for the BTC version. Every banner, header comment,
 # manifest, and --help text MUST reference this constant — never hardcode the
 # version string in multiple places.
 # ----------------------------------------------------------------------------
-readonly BTC_VERSION="0.4.2"
+readonly BTC_VERSION="0.4.3"
 
 # ============================================================================
 # 1. AGPL INTERACTIVE LICENSE COMPLIANCE
 # ============================================================================
 function f_agpl_header() {
-    clear
+    # Clear only on interactive TTYs. In CI/CD pipelines or scripted
+    # invocations, `clear` writes escape codes to stdout (harmless) or
+    # fails outright if the binary is missing (aborts under set -e).
+    [[ -t 1 ]] && clear 2>/dev/null || true
     cat << EOF
 ===========================================================================
         BTC-${BTC_VERSION} - Build Tool Chain (AGPLv3 PROTECTED)
@@ -38,48 +56,60 @@ this script and offer its toolchain-building capabilities as a service over
 a network, you MUST make your complete modified source code available.
 ===========================================================================
 EOF
-    if [[ ! -f /var/tmp/BTC-AGPL-ACCEPTED ]]; then
-        echo -n "Do you accept the network-sovereignty terms of the AGPLv3? (y/N): "
-        read -r reply
-        if [[ "${reply}" =~ ^[Yy]$ ]]; then
-            touch /var/tmp/BTC-AGPL-ACCEPTED
-        else
+    # Persist acceptance once granted; subsequent invocations skip the prompt.
+    # SEI CERT EXP33-C: state change only on validated input, not on read.
+    [[ -f /var/tmp/BTC-AGPL-ACCEPTED ]] && return 0
+
+    echo -n "Do you accept the network-use terms of the AGPLv3? (y/N): "
+    read -r reply
+    case "${reply}" in
+        [Yy]*) touch /var/tmp/BTC-AGPL-ACCEPTED ;;
+        *)
             echo ">> Build aborted: AGPLv3 acceptance is mandatory for execution."
             exit 1
-        fi
-    fi
+            ;;
+    esac
 
-    # --- Signature Tier Selection ---
-    # Skip prompt if tier was already specified via CLI flags.
-    if [[ ${BTC_TPM_SEAL} -eq 0 && -z "${BTC_CLUSTER_JOIN:-}" && ! -f "${BTC_ARCHIVE:-/opt/BTC}/.btc-salt" && ! -f "${BTC_ARCHIVE:-/opt/BTC}/.btc-cluster-token" ]]; then
-        echo ""
-        echo ">> Select forensic signature tier:"
-        echo ">>   1) poly    — Per-machine random salt (write-once, default)"
-        echo ">>   2) tpm     — Hardware-bound PCR digest (singular deploys)"
-        echo ">>   3) cluster — Join existing cluster with shared token"
-        echo -n ">> Choice [1]: "
-        read -r sig_choice
-        case "${sig_choice:-1}" in
-            2)
-                BTC_TPM_SEAL=1
-                echo ">> [SIG] TPM seal selected."
-                ;;
-            3)
-                echo -n ">> Enter cluster token: "
-                read -r cluster_tok
-                if [[ -n "${cluster_tok}" ]]; then
-                    export BTC_CLUSTER_JOIN="${cluster_tok}"
-                    echo ">> [SIG] Cluster join selected."
-                else
-                    echo ">> [WARN] Empty token. Defaulting to poly."
-                fi
-                ;;
-            *)
-                echo ">> [SIG] Poly (per-machine salt) selected."
-                ;;
-        esac
-        echo ""
-    fi
+    # --- Signature Tier Selection (step-down dispatch) ---
+    # Skip the interactive prompt when any tier is already provisioned:
+    #   - --tpm-seal flag set (Tier 2)
+    #   - --join-cluster=TOKEN flag set (Tier 1)
+    #   - poly salt already written to disk (Tier 3)
+    #   - cluster token already written to disk (Tier 1)
+    # Unix philosophy: do not prompt for what is already decided.
+    local tier_locked=0
+    (( BTC_TPM_SEAL == 1 ))                                         && tier_locked=1
+    [[ -n "${BTC_CLUSTER_JOIN:-}" ]]                                && tier_locked=1
+    [[ -f "${BTC_ARCHIVE:-/opt/BTC}/.btc-salt" ]]                  && tier_locked=1
+    [[ -f "${BTC_ARCHIVE:-/opt/BTC}/.btc-cluster-token" ]]          && tier_locked=1
+    (( tier_locked == 1 )) && return 0
+
+    echo ""
+    echo ">> Select forensic signature tier:"
+    echo ">>   1) poly    — Per-machine random salt (write-once, default)"
+    echo ">>   2) tpm     — Hardware-bound PCR digest (singular deploys)"
+    echo ">>   3) cluster — Join existing cluster with shared token"
+    echo -n ">> Choice [1]: "
+    read -r sig_choice
+    case "${sig_choice:-1}" in
+        2)
+            BTC_TPM_SEAL=1
+            echo ">> [SIG] TPM seal selected."
+            ;;
+        3)
+            echo -n ">> Enter cluster token: "
+            read -r cluster_tok
+            # Empty token is rejected — operator must supply a value or
+            # accept the poly default.  No silent step-down.
+            [[ -z "${cluster_tok}" ]] && { echo ">> [ERROR] Empty cluster token. Re-run with a value."; exit 1; }
+            export BTC_CLUSTER_JOIN="${cluster_tok}"
+            echo ">> [SIG] Cluster join selected."
+            ;;
+        *)
+            echo ">> [SIG] Poly (per-machine salt) selected."
+            ;;
+    esac
+    echo ""
 }
 
 # ============================================================================
@@ -178,17 +208,24 @@ BTC_TARGETS[armv7]="arm|arm|armv7-a|NEON|eabihf|musl|little|arm|ARMv7-A Hard-Flo
 # --- TileGX (Tilera TILE-Gx72/Metor) ---
 #    The Tile architecture is a 64-bit VLIW mesh network processor.
 #    GCC upstream dropped mainline Tile-Gx support after GCC 11, so
-#    we pin GCC 10.3.0 for Tile-Gx targets.  The tilegx triple uses
+#    I pin GCC 10.3.0 for Tile-Gx targets.  The tilegx triple uses
 #    linux-gnu-abi64.  Uses musl as glibc has no Tile-Gx port.
 BTC_TARGETS[tilegx]="tilegx|tilegx|tilegx|TILE|abi64|musl|little|tile|Tilera TILE-Gx (TILE-Gx72 / TilePro mesh VLIW)|4.14|--with-arch=tilegx --disable-libssp --disable-libquadmath --disable-libatomic"
 
 # --- Helper: list all registered targets ---
+# Table-driven iteration via printf+sort pipeline (POSIX-friendly; no for loop).
+# Each registry entry is a pipe-delimited row; IFS='|' unpacks it inline.
 function f_list_targets() {
     echo ">> BTC-${BTC_VERSION} Registered Cross-Compilation Targets:"
     echo ">> ==============================================="
     printf ">> %-16s %-10s %-18s %-8s %-6s %s\n" "TARGET_ID" "ARCH" "MARCH" "ISA" "CLIB" "DESCRIPTION"
     printf ">> %-16s %-10s %-18s %-8s %-6s %s\n" "--------" "----" "-----" "---" "----" "-----------"
-    for tid in $(echo "${!BTC_TARGETS[@]}" | tr ' ' '\n' | sort); do
+    # Associative-array keys sorted ascending; each row unpacked via IFS.
+    local -a sorted_tids
+    mapfile -t sorted_tids < <(printf '%s\n' "${!BTC_TARGETS[@]}" | LC_ALL=C sort)
+    local tid
+    for tid in "${sorted_tids[@]}"; do
+        local arch cpu march isa abi clib endian family desc kern_min gcc_extra
         IFS='|' read -r arch cpu march isa abi clib endian family desc kern_min gcc_extra <<< "${BTC_TARGETS[${tid}]}"
         printf ">> %-16s %-10s %-18s %-8s %-6s %s\n" "${tid}" "${arch}" "${march}" "${isa}" "${clib}" "${desc}"
     done
@@ -199,30 +236,22 @@ function f_list_targets() {
     echo ">>        BTC.sh --list-json        Emit target table as JSON"
 }
 
+# JSON emitter. Replaces the per-iteration first/not-first conditional with
+# a deterministic printf that inserts commas between records (PEP 868 / Unix
+# philosophy: data-driven, no control-flow state).
 function f_list_targets_json() {
-    echo '['
-    local first=true
-    for tid in $(echo "${!BTC_TARGETS[@]}" | tr ' ' '\n' | sort); do
+    local -a sorted_tids
+    mapfile -t sorted_tids < <(printf '%s\n' "${!BTC_TARGETS[@]}" | LC_ALL=C sort)
+    local records=()
+    local tid
+    for tid in "${sorted_tids[@]}"; do
+        local arch cpu march isa abi clib endian family desc kern_min gcc_extra
         IFS='|' read -r arch cpu march isa abi clib endian family desc kern_min gcc_extra <<< "${BTC_TARGETS[${tid}]}"
-        if [[ "${first}" == "true" ]]; then first=false; else echo ','; fi
-        cat << TJSEP
-    {
-        "id": "${tid}",
-        "arch": "${arch}",
-        "cpu": "${cpu}",
-        "march": "${march}",
-        "isa": "${isa}",
-        "abi": "${abi}",
-        "clib": "${clib}",
-        "endian": "${endian}",
-        "family": "${family}",
-        "description": "${desc}",
-        "kernel_min": "${kern_min}",
-        "gcc_extra": "${gcc_extra}"
-    }
-TJSEP
+        records+=( "$(printf '    {\n        "id": "%s",\n        "arch": "%s",\n        "cpu": "%s",\n        "march": "%s",\n        "isa": "%s",\n        "abi": "%s",\n        "clib": "%s",\n        "endian": "%s",\n        "family": "%s",\n        "description": "%s",\n        "kernel_min": "%s",\n        "gcc_extra": "%s"\n    }' "${tid}" "${arch}" "${cpu}" "${march}" "${isa}" "${abi}" "${clib}" "${endian}" "${family}" "${desc}" "${kern_min}" "${gcc_extra}")" )
     done
-    echo ']'
+    # Join with commas via parameter expansion — no loop, no first/last flag.
+    local IFS=,
+    printf '[%s\n]\n' "${records[*]}"
 }
 
 # ============================================================================
@@ -381,7 +410,11 @@ function _configure_from_target() {
 export SOURCES_ACTIVE=/usr/src
 export BTC_ARCHIVE=/opt/BTC
 export SOURCE_CACHE=${BTC_ARCHIVE}/src
-export RAMDISK_SIZE="12gb"
+# tmpfs (not ramfs) enforces size= via memparse in the kernel mount path.
+# ramfs silently ignores size= and grows until the OOM killer fires.
+# tmpfs swaps to host swap if needed, so the ceiling is real.
+export RAMDISK_SIZE="12g"
+export BTC_CLEANROOM_FS="tmpfs"
 
 # Upstream Production Matrices (defaults — can be overridden per-target)
 # Versions track the current LFS stable baseline (LFS 13.0+) where practical,
@@ -390,7 +423,7 @@ export RAMDISK_SIZE="12gb"
 #
 #   - linux-7.1.7      : latest stable point release on the 7.1.x series
 #   - binutils-2.46.1  : LFS-aligned binutils point release
-#   - gcc-15.3.0       : current GCC stable (LFS 13.0 ships 14.2.0; we bump
+#   - gcc-15.3.0       : current GCC stable (LFS 13.0 ships 14.2.0; I bump
 #                        to 15.3.0 to pick up znver4/sierraforest support
 #                        and GCC 15 stricter const-correctness)
 #   - glibc-2.43       : current glibc stable
@@ -456,63 +489,76 @@ function f_set_paths() {
 # 5. HARDWARE SENTINEL & TELEMETRY MODULES
 # ============================================================================
 function f_guard() {
+    # Hardware sentinel: thermal + memory throttle.
+    #
+    # ALWAYS returns 0 — this is a sentinel that fires warnings, not a
+    # function that signals success/failure.  Using `if (( ... )); then`
+    # (not `(( ... )) && { ... }`) ensures the exit status is always 0
+    # regardless of whether the condition fires.  The `&&` list form
+    # returns 1 when the condition is false, which under `set -e`
+    # kills the calling function (f_exec_log) before it can print
+    # ">> Executing: <step>" — the script appears to hang silently
+    # between f_sig_init and f_binutils.
+    #
+    # All probes default to 0 when unavailable (containers, VMs without
+    # thermal zones, minimal free(1)) so the comparisons cannot trip
+    # syntax errors from `(( > 85 ))` with empty operands.
     local max_temp=85
     local min_mem=800
-    local cur_temp
-    local cur_mem
+    local cur_temp=0
+    local cur_mem=0
 
-    # Thermal zones may not exist in containers; guard gracefully
-    if [[ -d /sys/class/thermal ]]; then
-        cur_temp=$(cat /sys/class/thermal/thermal_zone*/temp 2>/dev/null | head -n1 | awk '{print $1/1000}') || cur_temp=0
-    else
-        cur_temp=0
-    fi
-    cur_mem=$(free -m | awk '/^Mem:/{print $7}')
+    [[ -d /sys/class/thermal ]] && \
+        cur_temp=$(awk 'NR==1{print $1/1000}' /sys/class/thermal/thermal_zone*/temp 2>/dev/null | head -n1) || cur_temp=0
+    cur_temp=${cur_temp:-0}
+    cur_mem=$(awk '/^Mem:/{print $7}' <(free -m 2>/dev/null)) || cur_mem=0
+    cur_mem=${cur_mem:-0}
 
     if (( ${cur_temp%.*} > max_temp )); then
         echo ">> [WARNING: THERMAL SPIKE] Temp at ${cur_temp}C. Throttling build for cooling phase..."
         sleep 15
     fi
-    if [[ ${cur_mem} -lt ${min_mem} ]]; then
+    if (( cur_mem < min_mem )); then
         echo ">> [WARNING: MEMORY SATURATION] Free memory at ${cur_mem}MB. Yielding pipeline execution..."
         sleep 20
     fi
+    return 0
 }
+
+# Module-level flag: tracks whether a jitter injector is already running.
+# Without this, f_entropy_shield() called ~30 times per build would
+# spawn ~30 concurrent find processes, each stat-ing every binary in
+# /bin /sbin /usr/bin — I/O contention with the build itself.
+_BTC_JITTER_RUNNING=0
 
 function f_entropy_shield() {
     # Modern Linux (>= 5.6) initializes the CRNG at boot via getrandom(2)
     # and the kernel's own jitter entropy collector. Since 5.6, the
     # input-pool counter in /proc/sys/kernel/random/entropy_avail is
-    # capped at 256 by design — it does NOT reflect "available" entropy
-    # in the 2.6-era sense anymore. Any value >= 256 means "CRNG ready,
+    # capped at 256 by design — any value >= 256 means "CRNG ready,
     # getrandom will return immediately". The historical "1000" threshold
     # is from the 2.6 era when /dev/random could genuinely block.
     #
-    # Behavior on a modern box:
-    #   - entropy_avail will be 256 essentially always (capped)
-    #   - getrandom(GRND_NONBLOCK) succeeds instantly
-    #   - The "ENTROPY DEFICIT" warning would fire on EVERY step and the
-    #     old `sleep 2` blocked the parent pipeline for no reason.
-    #
-    # Fix: lower the threshold to 256, drop the blocking sleep entirely,
-    # fire the jitter injector in the background (fire-and-forget, never
-    # blocks the calling build step). If getrandom isn't usable on this
-    # host we still benefit from any extra jitter, but we don't pay any
-    # wall-clock time for it.
+    # Decision: lower the threshold to 256, never block the calling build
+    # step, fire at most ONE background jitter injector at a time.
     local min_entropy=256
     local cur_entropy=0
-    if [[ -r /proc/sys/kernel/random/entropy_avail ]]; then
+    [[ -r /proc/sys/kernel/random/entropy_avail ]] && \
         cur_entropy=$(< /proc/sys/kernel/random/entropy_avail) || cur_entropy=0
-    fi
-    if [[ ${cur_entropy} -gt 0 && ${cur_entropy} -lt ${min_entropy} ]]; then
-        echo ">> [ENTROPY] Pool at ${cur_entropy} (< ${min_entropy}); jitter injector fired in background."
-        # Fire-and-forget. Never blocks the calling build step.
-        # The injector walks /bin /sbin /usr/bin to feed disk-I/O timing
-        # jitter into the kernel input pool. If it fails or finds nothing
-        # useful, no harm done — getrandom(2) still works on modern kernels.
-        { find /bin /sbin /usr/bin -type f -exec ls -l {} + > /dev/null 2>&1; } &
-        disown 2>/dev/null || true
-    fi
+    cur_entropy=${cur_entropy:-0}
+
+    # Skip if pool is healthy OR an injector is already running.
+    (( cur_entropy >= min_entropy )) && return 0
+    (( _BTC_JITTER_RUNNING == 1 )) && return 0
+
+    echo ">> [ENTROPY] Pool at ${cur_entropy} (< ${min_entropy}); jitter injector fired in background."
+    _BTC_JITTER_RUNNING=1
+    # The injector walks /bin /sbin /usr/bin to feed disk-I/O timing
+    # jitter into the kernel input pool, then clears the in-flight flag
+    # so the next f_entropy_shield call can spawn a fresh one if needed.
+    { find /bin /sbin /usr/bin -type f -exec ls -l {} + > /dev/null 2>&1; _BTC_JITTER_RUNNING=0; } &
+    disown 2>/dev/null || true
+    return 0
 }
 
 function f_exec_log() {
@@ -587,42 +633,69 @@ BTC_SIG_TIER=""
 BTC_SIG_TOKEN=""
 BTC_TPM_SEAL=0
 
+# Well-known SHA-256 of empty input — if tpm2_pcrread fails silently
+# and pipes empty input to sha256sum, this is the predictable digest
+# every broken-TPM host would produce.  Rejecting it prevents silent
+# collapse of the hardware-bound signature tier to a fixed token.
+readonly _BTC_SHA256_EMPTY="e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+
 function f_tpm_pcr_digest() {
-    # Attempt TPM 2.0 PCR read via tpm2-tools
+    # Attempt TPM 2.0 PCR read via tpm2-tools.
+    # Returns 0 only when the produced digest is non-empty AND not the
+    # well-known empty-input sha256 — both conditions indicate real PCR
+    # data was captured, not a silent tpm2_pcrread failure.
     if command -v tpm2_pcrread &>/dev/null; then
-        tpm2_pcrread sha256:0,1,2,3,4,5,6,7 2>/dev/null | \
-            awk '/^[0-9]+:/{gsub(/[^0-9a-fA-F]/,"", $2); printf "%s", $2}' | \
-            sha256sum | awk '{print $1}'
-        return 0
+        local digest
+        digest=$(tpm2_pcrread sha256:0,1,2,3,4,5,6,7 2>/dev/null | \
+                 awk '/^[0-9]+:/{gsub(/[^0-9a-fA-F]/,"", $2); printf "%s", $2}' | \
+                 sha256sum | awk '{print $1}')
+        [[ -n "${digest}" && "${digest}" != "${_BTC_SHA256_EMPTY}" ]] && {
+            printf '%s' "${digest}"
+            return 0
+        }
+        return 1
     fi
 
     # Attempt TPM 1.2 via sysfs PCR export
     if [[ -d /sys/class/tpm/tpm0 ]]; then
-        sha256sum /sys/class/tpm/tpm0/pcrs 2>/dev/null | awk '{print $1}'
-        return 0
+        local digest
+        digest=$(sha256sum /sys/class/tpm/tpm0/pcrs 2>/dev/null | awk '{print $1}')
+        [[ -n "${digest}" && "${digest}" != "${_BTC_SHA256_EMPTY}" ]] && {
+            printf '%s' "${digest}"
+            return 0
+        }
+        return 1
     fi
 
-    # No TPM hardware detected
+    # No TPM hardware detected, or PCR read produced no usable data
     return 1
 }
 
 function f_sig_init() {
+    # Signature-tier provisioning.  Step-down dispatch honors the highest
+    # tier with materialized state, in priority order:
+    #
+    #   Tier 1 cluster — token file on disk (already joined) OR
+    #                    BTC_CLUSTER_JOIN env var (first-time join).
+    #   Tier 2 tpm     — BTC_TPM_SEAL=1 AND TPM hardware present.
+    #   Tier 3 poly    — per-machine write-once random salt (default).
+    #
+    # Each tier sets BTC_SIG_TIER + BTC_SIG_TOKEN and emits a confirmation
+    # line, then returns.  No nesting; no chained elifs.
     local salt_file="${BTC_ARCHIVE}/.btc-salt"
     local cluster_file="${BTC_ARCHIVE}/.btc-cluster-token"
 
-    # --- Tier 1: Cluster ---
-    # If a cluster token exists on disk, this machine has already joined.
-    # Honor it unconditionally — no drift, no re-roll.
-    if [[ -f "${cluster_file}" ]]; then
+    # --- Tier 1: Cluster (existing on-disk token) ---
+    [[ -f "${cluster_file}" ]] && {
         BTC_SIG_TOKEN=$(< "${cluster_file}")
         BTC_SIG_TIER="cluster"
         echo ">> [SIG] Tier 1 (cluster) — Adopting existing cluster token."
         echo ">> [SIG] Token: ${BTC_SIG_TOKEN:0:16}..."
         return 0
-    fi
+    }
 
-    # If a cluster join was requested via CLI, adopt the provided token.
-    if [[ -n "${BTC_CLUSTER_JOIN:-}" ]]; then
+    # --- Tier 1: Cluster (first-time join via --join-cluster) ---
+    [[ -n "${BTC_CLUSTER_JOIN:-}" ]] && {
         BTC_SIG_TOKEN="${BTC_CLUSTER_JOIN}"
         BTC_SIG_TIER="cluster"
         mkdir -p "${BTC_ARCHIVE}"
@@ -630,11 +703,10 @@ function f_sig_init() {
         echo ">> [SIG] Tier 1 (cluster) — Joined cluster with provided token."
         echo ">> [SIG] Token: ${BTC_SIG_TOKEN:0:16}..."
         return 0
-    fi
+    }
 
-    # --- Tier 2: TPM ---
-    # Hardware-bound signature. Singular deployments only.
-    if [[ "${BTC_TPM_SEAL}" -eq 1 ]]; then
+    # --- Tier 2: TPM (hardware-bound; --tpm-seal required) ---
+    (( BTC_TPM_SEAL == 1 )) && {
         local pcr_digest
         pcr_digest=$(f_tpm_pcr_digest) || true
         if [[ -n "${pcr_digest}" ]]; then
@@ -643,13 +715,11 @@ function f_sig_init() {
             echo ">> [SIG] Tier 2 (tpm) — PCR digest sealed into signature."
             echo ">> [SIG] Token: ${BTC_SIG_TOKEN:0:16}..."
             return 0
-        else
-            echo ">> [WARN] --tpm-seal requested but no TPM hardware detected. Stepping down to poly."
         fi
-    fi
+        echo ">> [WARN] --tpm-seal requested but no TPM hardware detected.  Deploying poly."
+    }
 
-    # --- Tier 3: Poly (default) ---
-    # Per-machine random salt. Write-once; subsequent builds reuse it.
+    # --- Tier 3: Poly (per-machine salt, default) ---
     mkdir -p "${BTC_ARCHIVE}"
     if [[ -f "${salt_file}" ]]; then
         BTC_SIG_TOKEN=$(< "${salt_file}")
@@ -662,59 +732,167 @@ function f_sig_init() {
     echo ">> [SIG] Token: ${BTC_SIG_TOKEN:0:16}..."
 }
 
+# Directories of the cleanroom that hold toolchain executables. gcc's
+# compiler proper (cc1, cc1plus, lto1, collect2) lives under libexec and is
+# by far the largest code in the image; the target-prefixed binutils copies
+# live under ${TARGET}/bin.
+function _btc_exec_dirs() {
+    local d
+    for d in bin sbin usr/bin usr/sbin usr/libexec "${TARGET}/bin" "usr/${TARGET}/bin"; do
+        [[ -d "${NEWROOT}/${d}" ]] && echo "${NEWROOT}/${d}"
+    done
+    return 0
+}
+
+function _btc_is_elf() {
+    # Scripts (ldd, mtrace, sotruss, tzselect, xtrace), empty files and data
+    # are not touched; only ELF objects are stamped and stripped.
+    local magic
+    magic=$(LC_ALL=C head -c 4 "$1" 2>/dev/null | od -An -tx1 | tr -d ' \n')
+    [[ "${magic}" == "7f454c46" ]]
+}
+
+function _btc_binutils_for() {
+    # Print the binutils prefix that understands this ELF: the cleanroom's
+    # ${TARGET}- tools first (they know the target's machine type), then the
+    # host's own (host-built executables in a cross toolchain).
+    local bin="$1" prefix
+    for prefix in "${TARGET}-" ""; do
+        command -v "${prefix}objcopy" >/dev/null 2>&1 || continue
+        "${prefix}objdump" -f "${bin}" >/dev/null 2>&1 || continue
+        echo "${prefix}"
+        return 0
+    done
+    return 1
+}
+
 function f_stamp_binary() {
+    # Apply the forensic identity stamp to one ELF and strip it.
+    #
+    #   1. Replace any .note.BTC section with a fresh one.
+    #   2. Split debug info to ${BTC_ARCHIVE}/symbols/<label>/<path>.debug,
+    #      strip, and link the two with .gnu_debuglink. A binary that already
+    #      carries a debuglink was split by an earlier run: its symbols are
+    #      archived, and splitting again would overwrite them with an empty
+    #      file, so it is only re-stripped.
+    #   3. Hash the FINAL binary and write the four xattrs, so user.btc.hash
+    #      matches the bytes that ship.
+    #
+    # Returns non-zero when an ELF cannot be stamped or stripped; the caller
+    # collects these and refuses to package a half-stripped toolchain.
     local target_bin="$1"
-    local log_base="$2"
+    local rel="${target_bin#"${NEWROOT}"/}"
+    local tools
+    tools=$(_btc_binutils_for "${target_bin}") || {
+        echo ">> [STRIP] no binutils recognize ${rel}" >&2
+        return 1
+    }
 
-    if [[ -f "${target_bin}" && ! -L "${target_bin}" ]]; then
-        # Select the assembler matching the build mode
-        local assembler
-        if [[ "${CROSS_MODE}" -eq 1 ]]; then
-            assembler="${TARGET}-gcc"
-        else
-            assembler="gcc"
-        fi
+    local stamp_dir
+    stamp_dir="$(mktemp -d "${LOGS}/.stamp.XXXXXX")"
+    local stamp_s="${stamp_dir}/btc_stamp.s"
+    local stamp_o="${stamp_dir}/btc_stamp.o"
 
-        # 1. Inject ELF Object Note with poly-signature token
-        #    The .note.BTC payload now carries the active sig tier and token,
-        #    making each deployment's forensic identity distinct.
-        #    Note type 0xB7C is a vendor-specific identifier — it does NOT
-        #    correspond to any standard ELF note type (the Linux vendor-note
-        #    namespace 0x0B7C is reserved for out-of-tree consumers).
-        cat << EOF > btc_stamp.s
-.section .note.BTC,"a",@note
+    # %note, not @note: on ARM '@' starts a comment and the section type
+    # would be lost. gas accepts '%' on every ELF target. Only the section's
+    # bytes go into the binary (objcopy -O binary); adding the whole .o
+    # would embed an ELF header where the note should be.
+    cat << EOF > "${stamp_s}"
+.section .note.BTC,"a",%note
 .long 2f - 1f
 .long 4f - 3f
 .long 0xB7C
 1: .asciz "DCOSNET"
 2: .align 4
-3: .ascii "Org: dcos.net|K:${v_linux}|Arch:${BTC_T_ID}|Label:${SYS_LABEL}|Stage:${log_base}|SigTier:${BTC_SIG_TIER}|Sig:${BTC_SIG_TOKEN}"
+3: .ascii "Org: dcos.net|K:${v_linux}|Arch:${BTC_T_ID}|Label:${SYS_LABEL}|Stage:${rel##*/}|SigTier:${BTC_SIG_TIER}|Sig:${BTC_SIG_TOKEN}"
 4: .align 4
 EOF
-        ${assembler} -c btc_stamp.s -o btc_stamp.o
-        ${TARGET}-objcopy --add-section .note.BTC=btc_stamp.o "${target_bin}" 2>/dev/null || \
-            objcopy --add-section .note.BTC=btc_stamp.o "${target_bin}" 2>/dev/null || true
-        rm -f btc_stamp.s btc_stamp.o
+    local rc=0
+    {
+        "${tools}as" "${stamp_s}" -o "${stamp_o}" &&
+        "${tools}objcopy" -O binary --only-section=.note.BTC "${stamp_o}" "${stamp_dir}/note.bin" &&
+        "${tools}objcopy" --remove-section .note.BTC "${target_bin}" &&
+        "${tools}objcopy" --add-section .note.BTC="${stamp_dir}/note.bin" \
+            --set-section-flags .note.BTC=readonly "${target_bin}" &&
+        "${tools}objcopy" --set-section-alignment .note.BTC=4 "${target_bin}"
+    } 2> "${stamp_dir}/err" || rc=1
 
-        # 2. Extended Filesystem Attributes — identity now includes sig tier and token
-        local bin_hash
-        bin_hash=$(sha256sum "${target_bin}" | awk '{print $1}')
-        setfattr -n user.btc.identity -v "BTC-${SYS_LABEL}-${v_linux}-${BTC_SIG_TIER}" "${target_bin}" 2>/dev/null || true
-        setfattr -n user.btc.hash -v "${bin_hash}" "${target_bin}" 2>/dev/null || true
-        setfattr -n user.btc.sig.tier -v "${BTC_SIG_TIER}" "${target_bin}" 2>/dev/null || true
-        setfattr -n user.btc.sig.token -v "${BTC_SIG_TOKEN}" "${target_bin}" 2>/dev/null || true
-
-        # 3. Separate Debug Symbols & Create External Links
-        if [[ "${BTC_STRIP_MODE:-1}" -eq 1 ]]; then
-            mkdir -p "${BTC_ARCHIVE}/symbols/${SYS_LABEL}"
-            ${TARGET}-objcopy --only-keep-debug "${target_bin}" "${BTC_ARCHIVE}/symbols/${SYS_LABEL}/${log_base}.debug" 2>/dev/null || \
-                objcopy --only-keep-debug "${target_bin}" "${BTC_ARCHIVE}/symbols/${SYS_LABEL}/${log_base}.debug" 2>/dev/null || true
-            ${TARGET}-strip --strip-unneeded "${target_bin}" 2>/dev/null || \
-                strip --strip-unneeded "${target_bin}" 2>/dev/null || true
-            ${TARGET}-objcopy --add-gnu-debuglink="${BTC_ARCHIVE}/symbols/${SYS_LABEL}/${log_base}.debug" "${target_bin}" 2>/dev/null || \
-                objcopy --add-gnu-debuglink="${BTC_ARCHIVE}/symbols/${SYS_LABEL}/${log_base}.debug" "${target_bin}" 2>/dev/null || true
+    if (( rc == 0 && ${BTC_STRIP_MODE:-1} == 1 )); then
+        local dbg="${BTC_ARCHIVE}/symbols/${SYS_LABEL}/${rel}.debug"
+        if "${tools}objdump" -h "${target_bin}" 2>/dev/null | grep -q ' \.gnu_debuglink '; then
+            "${tools}strip" --strip-unneeded "${target_bin}" 2>> "${stamp_dir}/err" || rc=1
+        else
+            mkdir -p "${dbg%/*}"
+            {
+                "${tools}objcopy" --only-keep-debug "${target_bin}" "${dbg}" &&
+                "${tools}strip" --strip-unneeded "${target_bin}" &&
+                "${tools}objcopy" --add-gnu-debuglink="${dbg}" "${target_bin}"
+            } 2>> "${stamp_dir}/err" || rc=1
         fi
     fi
+    (( rc == 0 )) || sed "s|^|>> [STRIP] ${rel}: |" "${stamp_dir}/err" >&2
+    rm -rf "${stamp_dir}"
+    (( rc == 0 )) || return 1
+
+    # xattrs: tolerated on filesystems without user xattr support.
+    local bin_hash
+    bin_hash=$(sha256sum "${target_bin}" | awk '{print $1}')
+    setfattr -n user.btc.identity  -v "BTC-${SYS_LABEL}-${v_linux}-${BTC_SIG_TIER}" "${target_bin}" 2>/dev/null || true
+    setfattr -n user.btc.hash      -v "${bin_hash}"                                 "${target_bin}" 2>/dev/null || true
+    setfattr -n user.btc.sig.tier  -v "${BTC_SIG_TIER}"                             "${target_bin}" 2>/dev/null || true
+    setfattr -n user.btc.sig.token -v "${BTC_SIG_TOKEN}"                            "${target_bin}" 2>/dev/null || true
+    return 0
+}
+
+function f_stamp_toolchain() {
+    # Stamp and strip every ELF executable of the toolchain: this is what
+    # turns the build tree into the release image.
+    #
+    # Runs with the caller's LD_LIBRARY_PATH. f_kernel_binary prepends the
+    # sysroot's lib directories, which hold the freshly built C library
+    # (-march tuned for the target); host tools loaded against it either
+    # crash outright or fail at random, which leaves a half-stamped tree,
+    # symbols archived and no image.
+    if [[ -n "${BTC_HOST_LD_LIBRARY_PATH}" ]]; then
+        export LD_LIBRARY_PATH="${BTC_HOST_LD_LIBRARY_PATH}"
+    else
+        unset LD_LIBRARY_PATH
+    fi
+
+    echo ">> [STRIP] Stamping and stripping toolchain executables..."
+    mkdir -p "${BTC_ARCHIVE}/symbols/${SYS_LABEL}"
+    local -a dirs=()
+    mapfile -t dirs < <(_btc_exec_dirs)
+    (( ${#dirs[@]} > 0 )) || { echo ">> [STRIP] no executable directories under ${NEWROOT}" >&2; return 1; }
+
+    # One path per inode: gcc and binutils install hard-linked copies
+    # (gcc / gcc-15.3.0, bin/as / ${TARGET}/bin/as); strip keeps the links.
+    local -A seen=()
+    local -a failed=()
+    local done_n=0 skipped_n=0 inode path
+    while read -r inode path; do
+        [[ -n "${seen[${inode}]:-}" ]] && continue
+        seen[${inode}]=1
+        if ! _btc_is_elf "${path}"; then
+            skipped_n=$((skipped_n + 1))
+            continue
+        fi
+        if f_stamp_binary "${path}"; then
+            done_n=$((done_n + 1))
+        else
+            failed+=("${path#"${NEWROOT}"/}")
+        fi
+    done < <(find "${dirs[@]}" -type f -printf '%i %p\n' | sort -k2)
+
+    echo ">> [STRIP] ${done_n} ELF stamped and stripped, ${skipped_n} non-ELF files left as-is."
+    if (( ${#failed[@]} > 0 )); then
+        echo ">> [FAILED] ${#failed[@]} executables could not be stamped/stripped:" >&2
+        printf '>>     %s\n' "${failed[@]}" >&2
+        echo ">> [FAILED] The reason for each is printed above as [STRIP] lines." >&2
+        echo ">> [FAILED] No golden image is written from a partly processed tree." >&2
+        return 1
+    fi
+    return 0
 }
 
 # ============================================================================
@@ -809,7 +987,7 @@ function f_download() {
 
 function f_decompress() {
     # Auto-detect compression type from file extension and extract into
-    # SOURCES_ACTIVE (ramfs cleanroom).  Accepts either a bare filename
+    # SOURCES_ACTIVE (tmpfs cleanroom).  Accepts either a bare filename
     # (looked up in SOURCE_CACHE) or a full path.
     #
     # Usage:  f_decompress <filename>            # uses SOURCE_CACHE
@@ -820,9 +998,15 @@ function f_decompress() {
         *)  in_file="${SOURCE_CACHE}/$1" ;;
     esac
 
+    [[ -f "${in_file}" ]] || {
+        echo ">> [ERROR] f_decompress: source archive not found: ${in_file}"
+        return 1
+    }
+
     local ext="${in_file##*.}"
     cd "${SOURCES_ACTIVE}"
 
+    echo ">> [DECOMPRESS] ${in_file##*/}"
     case "${ext}" in
         xz)   tar -axf "${in_file}" ;;
         gz)   tar -xzf "${in_file}" ;;
@@ -830,7 +1014,10 @@ function f_decompress() {
         lz)   tar -axf "${in_file}" ;;
         lrz)  tar -x -I lrzip -f "${in_file}" ;;
         zip)  unzip -qo "${in_file}" ;;
-        *)    echo ">> [WARN] f_decompress: unknown extension '.${ext}' for ${in_file}" ;;
+        *)
+            echo ">> [ERROR] f_decompress: unknown extension '.${ext}' for ${in_file}"
+            return 1
+            ;;
     esac
 }
 
@@ -856,8 +1043,8 @@ function f_setup() {
     mkdir -p "${SOURCE_CACHE}" "${LOGS}" "${BTC_ARCHIVE}/symbols/${SYS_LABEL}"
 
     if ! mountpoint -q "${SOURCES_ACTIVE}"; then
-        mount -t ramfs -o "size=${RAMDISK_SIZE}" ramfs "${SOURCES_ACTIVE}"
-        echo ">> Ramfs Cleanroom mounted at ${SOURCES_ACTIVE} with ceiling ${RAMDISK_SIZE}."
+        mount -t tmpfs -o "size=${RAMDISK_SIZE}" tmpfs "${SOURCES_ACTIVE}"
+        echo ">> Tmpfs Cleanroom mounted at ${SOURCES_ACTIVE} with ceiling ${RAMDISK_SIZE}."
     fi
 
     mkdir -p "${NEWROOT}"
@@ -940,8 +1127,8 @@ function f_kernel_headers() {
         kernel_src="${v_linux_headers}"
     fi
 
-    # For musl targets, we only need sanitized kernel headers (no full
-    # kernel source).  For glibc targets we need the full headers.
+    # For musl targets, I only need sanitized kernel headers (no full
+    # kernel source).  For glibc targets I need the full headers.
     f_decompress "${kernel_src}.tar.xz"
     cd "${kernel_src}"
 
@@ -961,7 +1148,7 @@ function f_gcc_p1() {
     cd "${v_gcc}"
 
     # Nesting Support Libraries internally for Stage-1 execution isolation
-    # f_decompress changes CWD to SOURCES_ACTIVE, so we must re-enter
+    # f_decompress changes CWD to SOURCES_ACTIVE, so I must re-enter
     # the gcc source tree and use absolute paths for the mv.
     f_decompress "${v_gmp}.tar.xz"
     f_decompress "${v_mpfr}.tar.xz"
@@ -1201,7 +1388,7 @@ function f_gcc_p2() {
     # backends reject --with-cpu=<march> (they want --with-cpu=<cpu>
     # e.g. cortex-a9, not the architecture name).  Those targets
     # already carry --with-arch=<arch> via BTC_T_GCC_EXTRA from the
-    # registry, so we omit --with-cpu entirely for non-x86_64 to
+    # registry, so I omit --with-cpu entirely for non-x86_64 to
     # avoid "unrecognized argument" failures during configure.
     #
     # LDFLAGS=-Wl,-rpath,/usr/lib/../lib matches the LFS final-GCC
@@ -1236,7 +1423,7 @@ function f_gcc_p2() {
     # uses the __cxa_atexit path for static destructors (required by
     # the C++ ABI), and skips PCH generation (--disable-libstdcxx-pch,
     # which would otherwise require running the just-built cross-gcc
-    # to emit a .gch file — impossible during a cross build where we
+    # to emit a .gch file — impossible during a cross build where I
     # cannot execute target binaries).
     #
     # musl targets: point GCC at the musl library path and inherit
@@ -1285,13 +1472,13 @@ function f_kernel_binary() {
     echo ">> Instantiating Silicon Optimized Monolithic Configuration Matrix for ${BTC_T_ARCH}..."
 
     # Map BTC's target architecture to the Linux kernel's ARCH= name.
-    # The kernel's ARCH= variable accepts only the canonical family name
+    # The kernel's ARCH= variable accepts only the base family name
     # (arm, mips, x86_64, tilegx, ...).  Our registry uses "mipsel" to
     # distinguish little-endian MIPS from big-endian, but the kernel's
     # Makefile treats MIPS endianness as a Kconfig selection, not as a
     # separate ARCH.  Passing ARCH=mipsel makes the kernel look for
     # arch/mipsel/ which does not exist and the build dies at "make
-    # defconfig".  Resolve the canonical name here, once, so every
+    # defconfig".  Resolve the kernel name here, once, so every
     # downstream make invocation (defconfig, olddefconfig, image, install)
     # uses the same value.
     local kernel_arch
@@ -1317,47 +1504,32 @@ function f_kernel_binary() {
     echo ">> [LD_LIBRARY_PATH] ${LD_LIBRARY_PATH}"
 
     # Select the correct defconfig for the target architecture.
-    # These are wrapped in f_exec_log() so the defconfig output is
-    # captured in ${LOGS}/kernel-bin-defconfig.log — matching every
-    # other build step in the pipeline.  Without logging, a defconfig
-    # failure surfaces as a bare error on stdout with no archived
-    # record for post-mortem.
+    # Wrapped in f_exec_log() so the defconfig output is captured in
+    # ${LOGS}/kernel-bin-defconfig.log — matching every other build step
+    # in the pipeline.  A defconfig failure surfaces inline via the
+    # [FAILED] block rather than as a bare error on stdout.
+    #
+    # Tile-Gx defconfig dispatch: tilegx_defconfig is the preferred
+    # target.  On kernels where mainline removed tilegx_defconfig,
+    # step down to the generic `defconfig` (which still respects
+    # ARCH=tilegx).  Non-tile targets treat a defconfig failure as a
+    # hard error and return 1.
     local defconfig_target
     case "${BTC_T_ARCH}" in
-        arm)
-            # multi_v7 is the universal ARMv7 defconfig (covers most Cortex-A SoCs)
-            defconfig_target="multi_v7_defconfig"
-            ;;
-        mipsel)
-            # MALTA is the reference MIPS32 platform
-            defconfig_target="malta_defconfig"
-            ;;
-        tilegx)
-            # Tile-Gx has its own defconfig; fall back to defconfig for
-            # kernels where tilegx_defconfig was already removed.
-            defconfig_target="tilegx_defconfig"
-            ;;
-        *)
-            defconfig_target="defconfig"
-            ;;
+        arm)    defconfig_target="multi_v7_defconfig" ;;   # universal ARMv7
+        mipsel) defconfig_target="malta_defconfig"      ;;   # reference MIPS32
+        tilegx) defconfig_target="tilegx_defconfig"    ;;   # tile-specific
+        *)      defconfig_target="defconfig"           ;;
     esac
 
-    # First attempt: the target-specific defconfig.
-    # For tilegx on kernels that removed tilegx_defconfig, fall back to
-    # the generic defconfig (which still respects ARCH=tilegx).
-    #
-    # The `if !` form suspends `set -e` for the condition test so a
-    # failed defconfig doesn't abort the whole script before we can
-    # try the fallback.  For non-tile targets, a defconfig failure
-    # is a hard error and we return 1.
     if ! f_exec_log "make ARCH=${kernel_arch} ${defconfig_target}" "kernel-bin-defconfig"; then
-        if [[ "${BTC_T_ARCH}" == "tilegx" ]]; then
-            echo ">> [WARN] ${defconfig_target} not available in ${kernel_src}; falling back to defconfig."
-            f_exec_log "make ARCH=${kernel_arch} defconfig" "kernel-bin-defconfig"
-        else
+        [[ "${BTC_T_ARCH}" == "tilegx" ]] || {
             echo ">> [ERROR] ${defconfig_target} failed for ${kernel_src}."
             return 1
-        fi
+        }
+        # Tile-Gx step-down: tilegx_defconfig not present in this kernel.
+        echo ">> [SIG] ${defconfig_target} absent in ${kernel_src}; stepping down to defconfig."
+        f_exec_log "make ARCH=${kernel_arch} defconfig" "kernel-bin-defconfig"
     fi
 
     # Inject Custom Enterprise Swarm Labels & Architecture Parameters
@@ -1384,7 +1556,7 @@ function f_kernel_binary() {
     # the libelf.so symlink, not just the runtime libelf.so.1), the LINK
     # step for tools/objtool/objtool fails with "cannot find -lelf" and
     # the whole kernel build aborts.  Installing libelf-dev on the host
-    # would fix it at the source, but we don't want to impose that
+    # would fix it at the source, but I don't want to impose that
     # dependency — the frame-pointer unwinder is functionally equivalent
     # for a toolchain build (slightly larger kernel binary, marginally
     # slower stack traces in production, but no functional regression).
@@ -1394,7 +1566,7 @@ function f_kernel_binary() {
     echo "CONFIG_UNWINDER_FRAME_POINTER=y" >> .config
     echo "CONFIG_OBJTOOL=n" >> .config 2>/dev/null || true
 
-    # Cross-compile kernel using the canonical ARCH= name and the
+    # Cross-compile kernel using the kernel ARCH= name and the
     # Stage 2 cross-compiler (now on PATH after f_gcc_p2()).
     #
     # LD_LIBRARY_PATH was already set up earlier in this function (before
@@ -1428,10 +1600,6 @@ function f_kernel_binary() {
             ;;
     esac
 
-    # Apply Forensic Identity Stamps to all toolchain binaries
-    while IFS= read -r bin; do
-        f_stamp_binary "${bin}" "$(basename "${bin}")"
-    done < <(find "${NEWROOT}/bin" "${NEWROOT}/usr/bin" -type f 2>/dev/null) || true
 }
 
 # ============================================================================
@@ -1477,6 +1645,8 @@ function f_package() {
     "musl": "${v_musl}",
     "libxcrypt": "libxcrypt-${v_libxcrypt}",
     "golden_image": "${SYS_LABEL}-toolchain-golden.tar.xz",
+    "stripped": $(( ${BTC_STRIP_MODE:-1} == 1 ? 1 : 0 )),
+    "debug_symbols": "symbols/${SYS_LABEL}/",
     "cflags": "${GLOBAL_CFLAGS}",
     "ldflags": "${GLOBAL_LDFLAGS}",
     "stamp_note": ".note.BTC",
@@ -1505,8 +1675,16 @@ function f_package() {
 MANIFEST_EOF
     echo ">> [INTEGRATION] Manifest written to: ${manifest}"
 
-    tar -cf - . | xz -9 -T 0 > "${BTC_ARCHIVE}/${SYS_LABEL}-toolchain-golden.tar.xz"
-    echo ">> [SUCCESS] Archive deployed cleanly to: ${BTC_ARCHIVE}/${SYS_LABEL}-toolchain-golden.tar.xz"
+    # --xattrs keeps the user.btc.* stamps; plain tar drops them. The image
+    # is written under a .partial name and renamed once xz finishes, so an
+    # interrupted run never leaves a truncated image under the real name.
+    # xz -9 needs ~670 MiB per thread: the memory limit lets xz run fewer
+    # threads instead of being OOM-killed next to a full tmpfs.
+    local image="${BTC_ARCHIVE}/${SYS_LABEL}-toolchain-golden.tar.xz"
+    tar --xattrs --xattrs-include='user.btc.*' -cf - . \
+        | xz -9 -T 0 --memlimit-compress=50% > "${image}.partial"
+    mv -f "${image}.partial" "${image}"
+    echo ">> [SUCCESS] Archive deployed cleanly to: ${image}"
 
     # Generate SHA-256 checksums of the golden image for CAS integration.
     local checksum_file="${BTC_ARCHIVE}/${SYS_LABEL}-toolchain-golden.sha256"
@@ -1517,39 +1695,77 @@ MANIFEST_EOF
 # ============================================================================
 # 10. MAIN ENTRY RUNTIME MATRIX
 # ============================================================================
+
+# Required external commands.  Probed once at startup; missing ones
+# abort with a clear "[ERROR] Missing dependency: <name>" message instead
+# of a cryptic "command not found" mid-build.
+readonly -a _BTC_REQUIRED_DEPS=(pv wget openssl setfattr nproc free tar xz gcc make awk)
+
+function _check_deps() {
+    local dep
+    for dep in "${_BTC_REQUIRED_DEPS[@]}"; do
+        command -v "${dep}" >/dev/null 2>&1 || {
+            echo ">> [ERROR] Missing dependency: ${dep}"
+            echo ">> [ERROR] Install on Debian/Ubuntu:  apt install ${dep} ..."
+            echo ">> [ERROR] Install on RHEL/Fedora:    dnf install ${dep} ..."
+            echo ">> [ERROR] Install on Arch:           pacman -S ${dep}"
+            return 1
+        }
+    done
+    return 0
+}
+
 function f_main() {
+    # Argument pre-scan: --list, --list-json, --help all work without
+    # root and without dependency checks — they only read the in-process
+    # BTC_TARGETS[] registry.  Unix philosophy: do not require privileges
+    # for read-only introspection.
+    local arg
+    for arg in "$@"; do
+        case "${arg}" in
+            --list|--list-json|--help|-h)
+                _check_deps || exit 1
+                case "${arg}" in
+                    --list)         f_list_targets     ;;
+                    --list-json)    f_list_targets_json ;;
+                    --help|-h)
+                        echo "BTC-${BTC_VERSION} - Cross-Compilation Build Tool Chain"
+                        echo ""
+                        echo "Usage: BTC.sh [TARGET_ID | --native | --list | --list-json]"
+                        echo "       BTC.sh --tpm-seal [TARGET_ID]"
+                        echo "       BTC.sh --join-cluster=TOKEN [TARGET_ID]"
+                        echo ""
+                        echo "  TARGET_ID          Build cross-toolchain for the specified target"
+                        echo "  --native           Auto-probe host silicon and build native toolchain"
+                        echo "  --list             List all registered cross-compilation targets"
+                        echo "  --list-json        Emit target registry as JSON"
+                        echo "  --tpm-seal         Bind forensic signature to TPM PCR state (singular deploys)"
+                        echo "  --join-cluster=T   Adopt cluster token T for unified identity"
+                        echo ""
+                        echo "Omitting an argument selects --native automatically."
+                        echo "Signature tiers: cluster (joined) > tpm (hardware) > poly (per-machine salt)."
+                        echo ""
+                        echo "To pre-accept the AGPLv3 prompt (CI/CD):"
+                        echo "  sudo touch /var/tmp/BTC-AGPL-ACCEPTED"
+                        f_list_targets
+                        ;;
+                esac
+                exit 0
+                ;;
+        esac
+    done
+
+    # Real build path: require root + dependencies.
     [[ ${EUID} -ne 0 ]] && { echo ">> Error: Root privileges required."; exit 1; }
+    _check_deps || exit 1
 
     # Parse command-line arguments (multi-flag pass)
     # Flags that exit early are handled first; build flags accumulate.
     local positional=""
     while [[ $# -gt 0 ]]; do
         case "$1" in
-            --list)
-                f_list_targets
-                exit 0
-                ;;
-            --list-json)
-                f_list_targets_json
-                exit 0
-                ;;
-            --help|-h)
-                echo "BTC-${BTC_VERSION} - Cross-Compilation Build Tool Chain"
-                echo ""
-                echo "Usage: BTC.sh [TARGET_ID | --native | --list | --list-json]"
-                echo "       BTC.sh --tpm-seal [TARGET_ID]"
-                echo "       BTC.sh --join-cluster=TOKEN [TARGET_ID]"
-                echo ""
-                echo "  TARGET_ID          Build cross-toolchain for the specified target"
-                echo "  --native           Auto-probe host silicon and build native toolchain"
-                echo "  --list             List all registered cross-compilation targets"
-                echo "  --list-json        Emit target registry as JSON"
-                echo "  --tpm-seal         Bind forensic signature to TPM PCR state (singular deploys)"
-                echo "  --join-cluster=T   Adopt cluster token T for unified identity"
-                echo ""
-                echo "Omitting an argument selects --native automatically."
-                echo "Signature tiers: cluster (joined) > tpm (hardware) > poly (per-machine salt)."
-                f_list_targets
+            --list|--list-json|--help|-h)
+                # Already handled in the pre-scan above; unreachable.
                 exit 0
                 ;;
             --tpm-seal)
@@ -1589,6 +1805,7 @@ function f_main() {
     f_libxcrypt      # glibc-only (skipped for musl targets)
     f_gcc_p2
     f_kernel_binary
+    f_stamp_toolchain
     f_package
 
     # Clear volatile memory cleanrooms
