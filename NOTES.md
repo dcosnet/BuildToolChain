@@ -46,8 +46,9 @@ identifiers:
 
 1. **ELF `.note.BTC` section** — note name "DCOSNET", note type 0xB7C
    (vendor-specific), containing a pipe-delimited string with org, kernel
-   version, target ID, march, ISA, sys_label, build stage, signature tier,
-   and the active signature token.
+   version, target ID, sys_label, build step, signature tier, and the active
+   signature token. The exact format is under "File Markers" in
+   BTC.sh-Technical-Reference.md.
 2. **Extended attributes (xattr)** — four attributes written to the
    binary file:
    - `user.btc.identity`  — `BTC-<SYS_LABEL>-<v_linux>-<sig_tier>`

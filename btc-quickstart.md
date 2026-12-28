@@ -1,4 +1,4 @@
-# BTC Quickstart — Version 0.4.3
+# BTC Quickstart — Version 0.4.4
 
 A guide to building your first cross-toolchain with BTC.sh.
 
@@ -96,7 +96,7 @@ next to the binary).
 ## 6. Integration with Sorcery-Go and Fester
 
 BTC golden images are automatically detected by both Sorcery-Go
-(`pkg/toolchain/btc.go`) and Fester (`backend/toolchain/btc.py`). Place the
+(`pkg/toolchain/btc.go`, `btcstamp.go`) and Fester (`backend/toolchain/btc.py`). Place the
 extracted toolchain at `/opt/BTC/<SYS_LABEL>/` and the integration layer
 probes the manifest, configures build environment variables (CC, CXX, CFLAGS,
 LDFLAGS), and verifies stamps on build outputs.

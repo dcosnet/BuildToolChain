@@ -7,11 +7,11 @@
 # Usage:
 #   ./cleanup.sh                       # uses BTC_VERSION from BTC.sh auto-detect
 #   ./cleanup.sh <target_id>          # e.g. ./cleanup.sh haswell
-#   ./cleanup.sh <target_id> <ver>    # e.g. ./cleanup.sh haswell 0.4.3
+#   ./cleanup.sh <target_id> <ver>    # e.g. ./cleanup.sh haswell 0.4.4
 #
 # Defaults:
 #   target_id = haswell           (matches the original cleanup.sh behavior)
-#   version   = read from BTC.sh  (falls back to 0.4.3)
+#   version   = read from BTC.sh  (falls back to 0.4.4)
 #
 # NOTE: this script must be run on the target machine AFTER the BTC.sh build
 # host has produced the golden image. It does NOT rebuild anything — it
@@ -32,7 +32,7 @@ TARGET_ID="${1:-haswell}"
 # --- Resolve BTC_VERSION -------------------------------------------------
 # Prefer an explicit second arg, otherwise parse it out of the BTC.sh
 # sitting next to this script so the cleanup tracks the deployed version
-# automatically. Falls back to 0.4.3 if neither is available.
+# automatically. Falls back to 0.4.4 if neither is available.
 BTC_VERSION="${2:-}"
 if [[ -z "${BTC_VERSION}" ]]; then
     SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -42,7 +42,7 @@ if [[ -z "${BTC_VERSION}" ]]; then
                        | sed -E 's/^readonly BTC_VERSION="([^"]+)".*$/\1/' || true)"
     fi
 fi
-BTC_VERSION="${BTC_VERSION:-0.4.3}"
+BTC_VERSION="${BTC_VERSION:-0.4.4}"
 
 # --- Derive SYS_LABEL the same way BTC.sh does ---------------------------
 # For native x86_64 builds BTC.sh produces SYS_LABEL=DCOSNET-<ID>-<ISA>-LTO.

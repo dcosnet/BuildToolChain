@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.4.4] - 2026-12-28
+
+One marker format for BTC.sh, sorcery-go 1.2.2 and Fester 0.4.0.
+
+### Changed
+- The build-step field of the `.note.BTC` note is `Step:`, the name
+  sorcery-go uses since 1.2.1
+- The manifest names the note's owner and type (`stamp_note_owner`,
+  `stamp_note_type`)
+
+### Documentation
+- "File Markers" in the technical reference describes the note and the
+  `user.btc.*` attributes byte for byte; the other two projects point to it
+- The technical reference and `btc.sh.html` listed 19 targets; both now say
+  22, with `broadwell` and `broadwell-ep`
+
 ## [0.4.3] - 2026-12-18
 
 Version alignment: the git history's last commit is "BTC.sh 0.4.2"; this

@@ -124,7 +124,7 @@
 
 <h1>BTC.sh</h1>
 
-<p class="meta">A technical deep-dive into BTC.sh 0.4.1 — the bare-metal toolchain build that produces forensically-stamped GCC cross-compilers for 19 target architectures, integrates with Gentoo, Source Mage, Lunar Linux, LEDE/OpenWrt, and generic Makefile workflows, and binds every binary to its origin through three tiers of cryptographic identity.</p>
+<p class="meta">A technical deep-dive into BTC.sh 0.4.4 — the bare-metal toolchain build that produces forensically-stamped GCC cross-compilers for 22 target architectures, integrates with Gentoo, Source Mage, Lunar Linux, LEDE/OpenWrt, and generic Makefile workflows, and binds every binary to its origin through three tiers of cryptographic identity.</p>
 
 <p>There is a specific kind of supply-chain paranoia that is not satisfied by verifying checksums against an upstream release artifact. It wants to know which physical machine compiled the binary, what microarchitecture it was optimized for, which version of the kernel headers were in play, and whether the build environment was the same one that produced every other binary in the deployment. It wants a forensic trail baked into the ELF binary itself — not in a log file that can be deleted, not in a database that can be altered, but in a <code>.note</code> section that survives strip operations, filesystem copies, and package manager reinstallations.</p>
 
@@ -159,18 +159,18 @@
 
 <hr>
 
-<h2>Nineteen Targets, Five Families, Six ISA Tiers</h2>
+<h2>Twenty-Two Targets, Five Families, Six ISA Tiers</h2>
 
 <p>The target registry is a Bash associative array called <code>BTC_TARGETS</code> where each key is a target identifier and each value is a pipe-delimited specification string containing eleven fields: architecture, CPU, microarchitecture march, ISA tier, ABI, C library, endianness, family, human-readable description, minimum kernel version, and GCC-extra configure flags. The table-driven design follows PEP 868's pattern for dispatch tables and MISRA C's preference for data over control flow — the build logic never contains hardcoded architecture strings, only lookups into this registry.</p>
 
-<p>The nineteen targets span five families:</p>
+<p>The twenty-two targets span five families:</p>
 
 <table>
 <thead>
 <tr><th>Family</th><th>Targets</th><th>ISA Tier</th><th>C Library</th></tr>
 </thead>
 <tbody>
-<tr><td>Intel HEDT/Server</td><td>haswell, haswell-ep, skylake, skylake-x, skylake-server</td><td>AVX2 / AVX512</td><td>glibc</td></tr>
+<tr><td>Intel HEDT/Server</td><td>haswell, haswell-ep, broadwell, broadwell-ep, skylake, skylake-x, skylake-server</td><td>AVX2 / AVX512</td><td>glibc</td></tr>
 <tr><td>AMD Ryzen/EPYC</td><td>znver1, znver2, znver3, znver4</td><td>AVX2 / AVX512</td><td>glibc</td></tr>
 <tr><td>AMD APU (mobile)</td><td>apu-zn1, apu-zn2, apu-zn3, apu-zn4</td><td>AVX2</td><td>glibc</td></tr>
 <tr><td>Intel Atom (embedded)</td><td>silvermont, goldmont, tremont, sierraforest</td><td>SSE4.2</td><td>glibc</td></tr>
@@ -212,7 +212,7 @@
 
 <h3>Layer 1: ELF NOTE Section (<code>.note.BTC</code>)</h3>
 
-<p>The first layer injects an ELF NOTE section named <code>.note.BTC</code> into each binary. This is done by assembling a small object file with a <code>.note</code> section containing structured key-value pairs, then using <code>objcopy --add-section</code> to merge it into the target binary. The note payload contains: the organization identifier (<code>DCOSNET</code>), the kernel version used for headers (<code>K:${v_linux}</code>), the target microarchitecture ID (<code>Arch:${BTC_T_ID}</code>), the full system label (<code>Label:${SYS_LABEL}</code>), the build log filename (<code>Stage:${log_base}</code>), the active signature tier (<code>SigTier:${BTC_SIG_TIER}</code>), and the cryptographic signature token (<code>Sig:${BTC_SIG_TOKEN}</code>).</p>
+<p>The first layer injects an ELF NOTE section named <code>.note.BTC</code> into each binary. This is done by assembling a small object file with a <code>.note</code> section containing structured key-value pairs, then using <code>objcopy --add-section</code> to merge it into the target binary. The note payload contains: the organization (<code>Org: dcos.net</code>), the kernel version used for headers (<code>K:${v_linux}</code>), the target microarchitecture ID (<code>Arch:${BTC_T_ID}</code>), the full system label (<code>Label:${SYS_LABEL}</code>), the build step (<code>Step:gcc</code>, the binary's file name), the active signature tier (<code>SigTier:${BTC_SIG_TIER}</code>), and the cryptographic signature token (<code>Sig:${BTC_SIG_TOKEN}</code>).</p>
 
 <p>This data is readable at any time with <code>readelf -n /path/to/binary</code>. It survives <code>strip</code> operations because <code>objcopy --strip-unneeded</code> is applied <em>after</em> the note section is injected, and note sections are not stripped by default. It survives package manager reinstallations because the package was built with the note already embedded. It survives filesystem copies because it is in the ELF binary, not in a sidecar file. The assembly source is straightforward:</p>
 
@@ -288,7 +288,7 @@ PKG_CONFIG_LIBDIR="${ROOT}/usr/lib/pkgconfig:${ROOT}/usr/share/pkgconfig"</code>
 
 <h3>Source Mage GNU/Linux</h3>
 
-<p>Source Mage is the direct ancestor of sorcery-go's spell format. Integration with BTC.sh operates through sorcery-go's <code>pkg/toolchain/btc.go</code> module, which probes for the golden image tarball, validates its <code>.note.BTC</code> section with <code>readelf -n</code>, and parses the forensic stamp into a <code>BTCStamp</code> struct. When sorcery-go's Cauldron builds a spell for a specific architecture, it uses the BTC stamp's target triple and ISA tier to configure the build environment automatically — <code>CC</code>, <code>CXX</code>, <code>CFLAGS</code>, and <code>LDFLAGS</code> are all derived from the stamp.</p>
+<p>Source Mage is the direct ancestor of sorcery-go's spell format. Integration with BTC.sh operates through sorcery-go's <code>pkg/toolchain/btc.go</code> module, which probes for the golden image tarball, validates its <code>.note.BTC</code> section, and parses the forensic stamp into a <code>BTCStamp</code> struct. When sorcery-go's Cauldron builds a spell for a specific architecture, it uses the BTC stamp's target triple and ISA tier to configure the build environment automatically — <code>CC</code>, <code>CXX</code>, <code>CFLAGS</code>, and <code>LDFLAGS</code> are all derived from the stamp.</p>
 
 <p>For standalone Source Mage installations (without sorcery-go), the integration is manual but straightforward. The golden image is extracted to a path like <code>/opt/btc/</code>, and Source Mage's <code>CAST_ARGS</code> or spell-level <code>CONFIGURE</code> scripts set the cross-compiler variables. The BTC manifest JSON can be parsed with <code>jshn</code> or <code>jq</code> to extract the target triple and optimization flags. Because Source Mage spells are just Bash scripts, they can source the manifest directly:</p>
 

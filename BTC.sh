@@ -32,7 +32,7 @@ readonly BTC_HOST_LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}"
 # manifest, and --help text MUST reference this constant — never hardcode the
 # version string in multiple places.
 # ----------------------------------------------------------------------------
-readonly BTC_VERSION="0.4.3"
+readonly BTC_VERSION="0.4.4"
 
 # ============================================================================
 # 1. AGPL INTERACTIVE LICENSE COMPLIANCE
@@ -804,7 +804,7 @@ function f_stamp_binary() {
 .long 0xB7C
 1: .asciz "DCOSNET"
 2: .align 4
-3: .ascii "Org: dcos.net|K:${v_linux}|Arch:${BTC_T_ID}|Label:${SYS_LABEL}|Stage:${rel##*/}|SigTier:${BTC_SIG_TIER}|Sig:${BTC_SIG_TOKEN}"
+3: .ascii "Org: dcos.net|K:${v_linux}|Arch:${BTC_T_ID}|Label:${SYS_LABEL}|Step:${rel##*/}|SigTier:${BTC_SIG_TIER}|Sig:${BTC_SIG_TOKEN}"
 4: .align 4
 EOF
     local rc=0
@@ -1650,6 +1650,8 @@ function f_package() {
     "cflags": "${GLOBAL_CFLAGS}",
     "ldflags": "${GLOBAL_LDFLAGS}",
     "stamp_note": ".note.BTC",
+    "stamp_note_owner": "DCOSNET",
+    "stamp_note_type": "0xB7C",
     "stamp_xattr_identity": "user.btc.identity",
     "stamp_xattr_hash": "user.btc.hash",
     "stamp_xattr_sig_tier": "user.btc.sig.tier",

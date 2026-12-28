@@ -1,5 +1,5 @@
 # BTC.sh (Build Tool Chain)
-## Version 0.4.3
+## Version 0.4.4
 
 BTC.sh is a bare-metal, cleanroom toolchain generation engine designed for
 independent infrastructure. It produces hardened, microarchitecture-optimized
@@ -13,7 +13,7 @@ the build's health via integrated thermal and entropy sentinels.
 
 ## Cross-Compilation Targets
 
-BTC.sh 0.4.3 supports 22 targets organized into five families. Target selection is
+BTC.sh 0.4.4 supports 22 targets organized into five families. Target selection is
 driven by an associative array registry — a table-driven design following PEP
 868 and MISRA conventions.
 
