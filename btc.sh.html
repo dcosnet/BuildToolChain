@@ -124,7 +124,7 @@
 
 <h1>BTC.sh</h1>
 
-<p class="meta">A technical deep-dive into BTC.sh 0.4.4 — the bare-metal toolchain build that produces forensically-stamped GCC cross-compilers for 22 target architectures, integrates with Gentoo, Source Mage, Lunar Linux, LEDE/OpenWrt, and generic Makefile workflows, and binds every binary to its origin through three tiers of cryptographic identity.</p>
+<p class="meta">A technical deep-dive into BTC.sh 0.5.0 — the bare-metal toolchain build that produces forensically-stamped GCC cross-compilers for 23 target architectures, integrates with Gentoo, Source Mage, Lunar Linux, LEDE/OpenWrt, and generic Makefile workflows, and binds every binary to its origin through three tiers of cryptographic identity.</p>
 
 <p>There is a specific kind of supply-chain paranoia that is not satisfied by verifying checksums against an upstream release artifact. It wants to know which physical machine compiled the binary, what microarchitecture it was optimized for, which version of the kernel headers were in play, and whether the build environment was the same one that produced every other binary in the deployment. It wants a forensic trail baked into the ELF binary itself — not in a log file that can be deleted, not in a database that can be altered, but in a <code>.note</code> section that survives strip operations, filesystem copies, and package manager reinstallations.</p>
 
@@ -174,6 +174,7 @@
 <tr><td>AMD Ryzen/EPYC</td><td>znver1, znver2, znver3, znver4</td><td>AVX2 / AVX512</td><td>glibc</td></tr>
 <tr><td>AMD APU (mobile)</td><td>apu-zn1, apu-zn2, apu-zn3, apu-zn4</td><td>AVX2</td><td>glibc</td></tr>
 <tr><td>Intel Atom (embedded)</td><td>silvermont, goldmont, tremont, sierraforest</td><td>SSE4.2</td><td>glibc</td></tr>
+<tr><td>ARM64</td><td>cortex-a55</td><td>ASIMD</td><td>glibc</td></tr>
 <tr><td>Embedded</td><td>mipselr2, armv7, tilegx</td><td>MIPS32 / NEON / TILE</td><td>musl</td></tr>
 </tbody>
 </table>

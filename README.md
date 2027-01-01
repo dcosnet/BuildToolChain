@@ -1,9 +1,9 @@
 # BTC.sh (Build Tool Chain)
-## Version 0.4.4
+## Version 0.5.0
 
 BTC.sh is a bare-metal, cleanroom toolchain generation engine designed for
 independent infrastructure. It produces hardened, microarchitecture-optimized
-cross-toolchains across 22 target configurations spanning Intel, AMD, ARM,
+cross-toolchains across 23 target configurations spanning Intel, AMD, ARM,
 MIPS, and Tilera TILE-Gx processors.
 
 The project treats the build process as a forensic exercise: it does not simply
@@ -13,7 +13,7 @@ the build's health via integrated thermal and entropy sentinels.
 
 ## Cross-Compilation Targets
 
-BTC.sh 0.4.4 supports 22 targets organized into five families. Target selection is
+BTC.sh 0.5.0 supports 23 targets organized into six families. Target selection is
 driven by an associative array registry — a table-driven design following PEP
 868 and MISRA conventions.
 
@@ -56,6 +56,12 @@ driven by an associative array registry — a table-driven design following PEP
 | `atom-tremont`       | tremont            | SSE4_2  | glibc     | Atom Tremont — Elkhart Lake (x6000E series)               |
 | `atom-sierraforest`  | sierraforest       | SSE4_2  | glibc     | Atom Sierra Forest — x7000RE E-core cluster               |
 
+### ARM64 tablets and boards (1 target)
+
+| Target ID    | Architecture | Microarchitecture | ISA   | C Library | Description                                 |
+|--------------|--------------|--------------------|-------|-----------|---------------------------------------------|
+| `cortex-a55` | aarch64      | armv8.2-a          | ASIMD | glibc     | ARM64 Cortex-A55 and newer (Allwinner A523) |
+
 ### Embedded / Non-x86 (3 targets)
 
 | Target ID  | Architecture | Microarchitecture | ISA    | C Library | Description                                         |
@@ -90,6 +96,9 @@ sudo ./BTC.sh <target_id>
 
 # Build a host-optimized native toolchain
 sudo ./BTC.sh --native
+
+# Build a toolchain without a kernel
+sudo ./BTC.sh <target_id> --no-kernel
 
 # List all available targets with descriptions
 sudo ./BTC.sh --list

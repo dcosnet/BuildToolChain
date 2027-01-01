@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.5.0] - 2027-01-01
+
+Cross targets build and run from start to finish: `cortex-a55` is new, and
+the faults it brought to light are fixed for every target.
+
+### Added
+- Target `cortex-a55` (ARM64, glibc), 23 targets in all
+- `--no-kernel` builds the toolchain without a kernel
+
+### Fixed
+- The final GCC takes the C library from `--with-sysroot` only.
+  `--with-headers` and `--with-libs` copied it into `/usr/<target>` on the
+  building machine, where later builds for that target linked against the
+  old copy. BTC.sh stops at the start if such a copy is still there
+- musl is built shared and static; the ARM libgcc needs `raise` from it
+- musl targets build without libsanitizer, which needs glibc
+- musl's loader link is relative, so it stays inside the sysroot
+- The target's `libstdc++` and `libgcc_s` are linked into `usr/lib`, where
+  the target's loader looks for them
+- The installed cross compiler finds its own `as` and `ld`
+- Kernel headers are installed for the target's architecture
+- Binaries are stamped with an objcopy that knows their format; objdump
+  reports "UNKNOWN" for foreign files without an error status
+- Finished build trees are removed between stages, so the build fits in
+  its 12 GB tmpfs
+
 ## [0.4.4] - 2026-12-28
 
 One marker format for BTC.sh, sorcery-go 1.2.2 and Fester 0.4.0.

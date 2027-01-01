@@ -32,7 +32,7 @@ readonly BTC_HOST_LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}"
 # manifest, and --help text MUST reference this constant — never hardcode the
 # version string in multiple places.
 # ----------------------------------------------------------------------------
-readonly BTC_VERSION="0.4.4"
+readonly BTC_VERSION="0.5.0"
 
 # ============================================================================
 # 1. AGPL INTERACTIVE LICENSE COMPLIANCE
@@ -139,6 +139,7 @@ EOF
 #    mipsel        | mipselr2           | mips32r2          | MIPS32 | musl
 #    arm           | armv7              | armv7-a           | NEON   | musl
 #    tilegx        | tilegx             | tilegx            | TILE   | musl
+#    aarch64       | cortex-a55         | armv8.2-a         | ASIMD  | glibc
 #
 #    Host is always an average x86_64 system.  All targets listed above
 #    are CROSS-COMPILATION targets (CROSS_MODE=1).  The --native flag
@@ -211,6 +212,13 @@ BTC_TARGETS[armv7]="arm|arm|armv7-a|NEON|eabihf|musl|little|arm|ARMv7-A Hard-Flo
 #    I pin GCC 10.3.0 for Tile-Gx targets.  The tilegx triple uses
 #    linux-gnu-abi64.  Uses musl as glibc has no Tile-Gx port.
 BTC_TARGETS[tilegx]="tilegx|tilegx|tilegx|TILE|abi64|musl|little|tile|Tilera TILE-Gx (TILE-Gx72 / TilePro mesh VLIW)|4.14|--with-arch=tilegx --disable-libssp --disable-libquadmath --disable-libatomic"
+
+# --- AArch64 (64-bit ARM) ---
+#    Cortex-A55 is the little core of most 2018+ phone and tablet SoCs and
+#    the only core type of the Allwinner A523/A527/T527. armv8.2-a is what
+#    every A55 implements; crypto and dotprod are licensee options and stay
+#    off. kernel_min 5.10 covers the Android 12+ vendor kernels (5.10, 5.15).
+BTC_TARGETS[cortex-a55]="aarch64|cortex-a55|armv8.2-a|ASIMD|lp64|glibc|little|arm64|ARM Cortex-A55 64-bit (Allwinner A523 / A527 / T527)|5.10|--with-tune=cortex-a55"
 
 # --- Helper: list all registered targets ---
 # Table-driven iteration via printf+sort pipeline (POSIX-friendly; no for loop).
@@ -471,6 +479,7 @@ function f_set_paths() {
         NEON)    isa_extra=" -mfpu=neon -mfloat-abi=hard" ;;
         MIPS32)  isa_extra="" ;;
         TILE)    isa_extra="" ;;
+        ASIMD)   isa_extra=" -mtune=${BTC_T_CPU}" ;;   # ASIMD is part of armv8-a
     esac
 
     # Unified CFLAGS: --sysroot points at NEWROOT for both glibc and musl targets
@@ -632,6 +641,7 @@ function f_tmux_dashboard() {
 BTC_SIG_TIER=""
 BTC_SIG_TOKEN=""
 BTC_TPM_SEAL=0
+BTC_NO_KERNEL=0
 
 # Well-known SHA-256 of empty input — if tpm2_pcrread fails silently
 # and pipes empty input to sha256sum, this is the predictable digest
@@ -756,10 +766,15 @@ function _btc_binutils_for() {
     # Print the binutils prefix that understands this ELF: the cleanroom's
     # ${TARGET}- tools first (they know the target's machine type), then the
     # host's own (host-built executables in a cross toolchain).
-    local bin="$1" prefix
+    #
+    # The exit status is not enough: an objdump that knows the ELF class but
+    # not the machine (aarch64 tools on an x86_64 program) succeeds and
+    # prints "architecture: UNKNOWN!".
+    local bin="$1" prefix info
     for prefix in "${TARGET}-" ""; do
         command -v "${prefix}objcopy" >/dev/null 2>&1 || continue
-        "${prefix}objdump" -f "${bin}" >/dev/null 2>&1 || continue
+        info=$(LC_ALL=C "${prefix}objdump" -f "${bin}" 2>/dev/null) || continue
+        [[ "${info}" == *"architecture: "* && "${info}" != *"architecture: UNKNOWN"* ]] || continue
         echo "${prefix}"
         return 0
     done
@@ -1039,6 +1054,16 @@ function f_compress() {
 # 7b. CLEANROOM MATRIX CONFIGURATION
 # ============================================================================
 function f_setup() {
+    # GCC's --with-headers and --with-libs leave a C library in /usr/${TARGET}
+    # with a file named COPIED. GCC prefers that copy to the sysroot.
+    local old
+    for old in "/usr/${TARGET}/lib" "/usr/${TARGET}/sys-include"; do
+        [[ -f "${old}/COPIED" ]] || continue
+        echo ">> [ERROR] ${old} holds a C library copied there by an earlier toolchain build."
+        echo ">>         GCC would use it instead of the new one. Move it away, then run BTC.sh again."
+        exit 1
+    done
+
     echo ">> Preparing Virtualized Cleanroom Environment..."
     mkdir -p "${SOURCE_CACHE}" "${LOGS}" "${BTC_ARCHIVE}/symbols/${SYS_LABEL}"
 
@@ -1055,6 +1080,12 @@ function f_setup() {
 
     # Architecture-specific sysroot layout
     case "${BTC_T_ARCH}" in
+        aarch64)
+            # One library directory; lib64 is only a name for it
+            mkdir -p usr/lib
+            [[ -L lib64 ]]     || { rmdir lib64;  ln -sv lib lib64; }
+            [[ -L usr/lib64 ]] || ln -sv lib usr/lib64
+            ;;
         x86_64)
             ln -sfv lib "${NEWROOT}/lib64"
             ;;
@@ -1117,6 +1148,17 @@ function f_binutils() {
     f_exec_log "make install" "binutils-install"
 }
 
+# The kernel's ARCH= name for the target. The registry says "mipsel" and
+# "aarch64"; the kernel says "mips" (endianness is a Kconfig choice), "arm64"
+# and, for Tile-Gx, "tilegx" (its Makefile maps that to arch/tile).
+function _btc_kernel_arch() {
+    case "${BTC_T_ARCH}" in
+        mipsel)  echo mips ;;
+        aarch64) echo arm64 ;;
+        *)       echo "${BTC_T_ARCH}" ;;
+    esac
+}
+
 # --- 8b. Kernel Headers (all architectures) ---
 function f_kernel_headers() {
     cd "${SOURCES_ACTIVE}"
@@ -1132,12 +1174,26 @@ function f_kernel_headers() {
     f_decompress "${kernel_src}.tar.xz"
     cd "${kernel_src}"
 
-    f_exec_log "make mrproper" "kernel-headers-clean"
-    f_exec_log "make headers" "kernel-headers-generate"
+    # Without ARCH= the headers are those of the build host.
+    local kernel_arch
+    kernel_arch="$(_btc_kernel_arch)"
+    f_exec_log "make ARCH=${kernel_arch} mrproper" "kernel-headers-clean"
+    f_exec_log "make ARCH=${kernel_arch} headers" "kernel-headers-generate"
 
     find usr/include -type f ! -name '*.h' -delete
     mkdir -p "${NEWROOT}/usr/include"
     cp -rv usr/include/* "${NEWROOT}/usr/include"
+}
+
+# Removes finished build trees from the tmpfs cleanroom, by name.
+function f_drop_tree() {
+    local tree
+    cd "${SOURCES_ACTIVE}"
+    for tree in "$@"; do
+        [[ -n "${tree}" && "${tree}" != */* && -d "${tree}" ]] || continue
+        rm -rf -- "${SOURCES_ACTIVE:?}/${tree}"
+        echo ">> [SPACE] Dropped finished build tree: ${tree}"
+    done
 }
 
 # --- 8c. GCC Stage 1 (all architectures) ---
@@ -1182,6 +1238,10 @@ function f_gcc_p1() {
         tilegx)
             # Tile-Gx: no special patches needed for GCC 10.3.0
             ;;
+        aarch64)
+            # lib64 -> lib, as on x86_64
+            sed -e '/lp64=/s/lib64/lib/' -i.bak gcc/config/aarch64/t-aarch64-linux
+            ;;
     esac
 
     mkdir -p "${SOURCES_ACTIVE}/${v_gcc}-phase1" && cd "${SOURCES_ACTIVE}/${v_gcc}-phase1"
@@ -1220,8 +1280,8 @@ function f_gcc_p1() {
     local gcc_arch_extra=""
     case "${BTC_T_CLIB}" in
         glibc)
-            # x86_64 glibc targets: set glibc version for compatibility checks
-            gcc_arch_extra="--with-glibc-version=${v_glibc#*-} --disable-multilib"
+            # glibc targets: set glibc version for compatibility checks
+            gcc_arch_extra="--with-glibc-version=${v_glibc#*-} --disable-multilib ${BTC_T_GCC_EXTRA}"
             ;;
         musl)
             # Cross targets with musl: disable multilib by default, add arch-specific flags
@@ -1243,10 +1303,13 @@ function f_clib() {
     # Dispatch C library build; enforce architecture constraints at the gate
     case "${BTC_T_CLIB}" in
         glibc)
-            if [[ "${BTC_T_ARCH}" != "x86_64" ]]; then
-                echo ">> [ERROR] glibc does not support ${BTC_T_ARCH}. Select a musl-based target."
-                exit 1
-            fi
+            case "${BTC_T_ARCH}" in
+                x86_64|aarch64) ;;
+                *)
+                    echo ">> [ERROR] glibc is not set up for ${BTC_T_ARCH}. Select a musl-based target."
+                    exit 1
+                    ;;
+            esac
             f_glibc
             ;;
         musl)
@@ -1264,6 +1327,10 @@ function f_glibc() {
     f_decompress "${v_glibc}.tar.xz"
     mkdir -p "${v_glibc}-build" && cd "${v_glibc}-build"
 
+    # AArch64 programs look for /lib/ld-linux-aarch64.so.1
+    local rtld_dir=""
+    [[ "${BTC_T_ARCH}" == "aarch64" ]] && rtld_dir="libc_cv_rtlddir=/lib"
+
     local build_cmd="../${v_glibc}/configure \
         --prefix=/usr \
         --host=${TARGET} \
@@ -1273,6 +1340,7 @@ function f_glibc() {
         --disable-profile \
         --enable-stack-protector=strong \
         --disable-werror \
+        ${rtld_dir} \
         libc_cv_slibdir=/usr/lib"
 
     f_exec_log "${build_cmd}" "glibc-configure"
@@ -1325,11 +1393,15 @@ function f_musl() {
     # Build a standalone musl cross-compiler that wraps our stage-1 GCC.
     # This produces ${TARGET}-musl-gcc and the musl C library installed
     # into the sysroot.
+    #
+    # Both forms are needed. With libc.a alone the final compiler cannot link
+    # on targets whose libgcc calls back into the C library (ARM: division by
+    # zero calls raise), and its libraries' configure scripts stop.
     local musl_configure="./configure \
         --prefix=/usr \
         --host=${TARGET} \
         --build=${HOST_ARCH} \
-        --disable-shared \
+        --enable-shared \
         --enable-static"
 
     # For some targets, musl needs additional architecture hints
@@ -1351,6 +1423,13 @@ function f_musl() {
     f_exec_log "${cross_env} CROSS_COMPILE=${TARGET}- ${musl_configure}" "musl-configure"
     f_exec_log "${cross_env} make ${v_threads}" "musl-make"
     f_exec_log "${cross_env} make DESTDIR=${NEWROOT} install" "musl-install"
+
+    # musl links its loader to the absolute /usr/lib/libc.so, which is the
+    # building machine's own file when the tree is used as a sysroot.
+    local ldso
+    for ldso in "${NEWROOT}"/lib/ld-musl-*.so.1; do
+        [[ -L "${ldso}" ]] && ln -sfn ../usr/lib/libc.so "${ldso}"
+    done
 }
 
 # --- 8e. GCC Stage 2 (final compiler) ---
@@ -1380,9 +1459,10 @@ function f_gcc_p2() {
     # caused configure to expect the build machine to be the custom
     # triple, which made all compile-and-run checks fail instantly.
     #
-    # --with-sysroot and --with-headers are in the base because both
-    # glibc and musl targets need the compiler to find C library
-    # headers and runtime in the sysroot.
+    # --with-sysroot is all the compiler needs to find the C library.
+    # Keep --with-headers and --with-libs out: they copy the files into
+    # /usr/${TARGET} on the building machine, and every later build for
+    # that target links against the old copy.
     #
     # --with-cpu is x86_64-only.  ARM, MIPS, and Tile-Gx configure
     # backends reject --with-cpu=<march> (they want --with-cpu=<cpu>
@@ -1406,7 +1486,6 @@ function f_gcc_p2() {
         --host=${HOST_ARCH} \
         --target=${TARGET} \
         --with-sysroot=${NEWROOT} \
-        --with-headers=${NEWROOT}/usr/include \
         --with-arch=${BTC_T_MARCH} \
         ${gcc_p2_arch_flags} \
         --enable-languages=c,c++ \
@@ -1426,19 +1505,20 @@ function f_gcc_p2() {
     # to emit a .gch file — impossible during a cross build where I
     # cannot execute target binaries).
     #
-    # musl targets: point GCC at the musl library path and inherit
-    # per-target --with-* hints (arch, fpu, abi, ...) from BTC_T_GCC_EXTRA.
+    # musl targets: only the per-target --with-* hints (arch, fpu, abi, ...) from BTC_T_GCC_EXTRA.
     local gcc_p2_clib=""
     case "${BTC_T_CLIB}" in
         glibc)
             gcc_p2_clib="--disable-multilib \
                 --enable-clocale=gnu \
                 --enable-__cxa_atexit \
-                --disable-libstdcxx-pch"
+                --disable-libstdcxx-pch \
+                ${BTC_T_GCC_EXTRA}"
             ;;
         musl)
+            # libsanitizer needs glibc's stat64 and does not build on musl
             gcc_p2_clib="--disable-multilib \
-                --with-libs=${NEWROOT}/usr/lib \
+                --disable-libsanitizer \
                 ${BTC_T_GCC_EXTRA}"
             ;;
     esac
@@ -1448,6 +1528,20 @@ function f_gcc_p2() {
     f_exec_log "${build_cmd}" "gcc-p2-configure"
     f_exec_log "make ${v_threads}" "gcc-p2-make"
     f_exec_log "make DESTDIR=${NEWROOT} install" "gcc-p2-install"
+
+    # The installed driver looks for as and ld in usr/${TARGET}/bin and then
+    # for the plain names in PATH, which are the host's. Binutils lives in
+    # ${NEWROOT}/${TARGET}/bin: link it where the driver looks.
+    mkdir -p "${NEWROOT}/usr/${TARGET}"
+    [[ -e "${NEWROOT}/usr/${TARGET}/bin" ]] || ln -sv "../../${TARGET}/bin" "${NEWROOT}/usr/${TARGET}/bin"
+
+    # A cross gcc installs the target's libstdc++, libgcc_s and so on in
+    # usr/${TARGET}/lib or lib64, where the target's loader does not look.
+    local lib
+    for lib in "${NEWROOT}/usr/${TARGET}"/lib{,64}/lib*.so*; do
+        [[ -e "${lib}" && "${lib}" != *.py ]] || continue
+        [[ -e "${NEWROOT}/usr/lib/${lib##*/}" ]] || ln -s "../${lib#"${NEWROOT}/usr/"}" "${NEWROOT}/usr/lib/${lib##*/}"
+    done
 
     # Stage 2 GCC was installed at ${NEWROOT}/usr/bin/${TARGET}-gcc.
     # Prepend that to PATH so f_kernel_binary() picks up the final
@@ -1471,21 +1565,9 @@ function f_kernel_binary() {
 
     echo ">> Instantiating Silicon Optimized Monolithic Configuration Matrix for ${BTC_T_ARCH}..."
 
-    # Map BTC's target architecture to the Linux kernel's ARCH= name.
-    # The kernel's ARCH= variable accepts only the base family name
-    # (arm, mips, x86_64, tilegx, ...).  Our registry uses "mipsel" to
-    # distinguish little-endian MIPS from big-endian, but the kernel's
-    # Makefile treats MIPS endianness as a Kconfig selection, not as a
-    # separate ARCH.  Passing ARCH=mipsel makes the kernel look for
-    # arch/mipsel/ which does not exist and the build dies at "make
-    # defconfig".  Resolve the kernel name here, once, so every
-    # downstream make invocation (defconfig, olddefconfig, image, install)
-    # uses the same value.
+    # Every make call below (defconfig, olddefconfig, image) uses this name.
     local kernel_arch
-    case "${BTC_T_ARCH}" in
-        mipsel) kernel_arch="mips" ;;
-        *)      kernel_arch="${BTC_T_ARCH}" ;;
-    esac
+    kernel_arch="$(_btc_kernel_arch)"
 
     # LD_LIBRARY_PATH for Stage 2 GCC's C++ runtime (libstdc++.so, libgcc_s.so).
     # See the long comment near the kernel-bin-make invocation below for the
@@ -1590,6 +1672,9 @@ function f_kernel_binary() {
                 cp -v arch/arm/boot/Image "${NEWROOT}/boot/vmlinuz-${v_linux}-${SYS_LABEL}"
             # Also copy device tree blobs if built
             find arch/arm/boot/dts -name '*.dtb' -exec cp -v {} "${NEWROOT}/boot/" \; 2>/dev/null || true
+            ;;
+        aarch64)
+            cp -v arch/arm64/boot/Image "${NEWROOT}/boot/vmlinuz-${v_linux}-${SYS_LABEL}"
             ;;
         mipsel)
             cp -v vmlinux "${NEWROOT}/boot/vmlinuz-${v_linux}-${SYS_LABEL}"
@@ -1742,6 +1827,7 @@ function f_main() {
                         echo "  --list             List all registered cross-compilation targets"
                         echo "  --list-json        Emit target registry as JSON"
                         echo "  --tpm-seal         Bind forensic signature to TPM PCR state (singular deploys)"
+                        echo "  --no-kernel        Leave out the kernel image (the device keeps its own)"
                         echo "  --join-cluster=T   Adopt cluster token T for unified identity"
                         echo ""
                         echo "Omitting an argument selects --native automatically."
@@ -1774,6 +1860,11 @@ function f_main() {
                 BTC_TPM_SEAL=1
                 shift
                 ;;
+            --no-kernel)
+                # For devices that keep their own kernel (Android tablets)
+                BTC_NO_KERNEL=1
+                shift
+                ;;
             --join-cluster=*)
                 export BTC_CLUSTER_JOIN="${1#*=}"
                 shift
@@ -1799,14 +1890,25 @@ function f_main() {
     f_sig_init
     f_tmux_dashboard
 
-    # Linear Build Execution Sequence
+    # Linear Build Execution Sequence. Each build tree is dropped once no later
+    # stage reads it: together they can fill the tmpfs before the last install.
     f_binutils
+    f_drop_tree "${v_binutils}" "${v_binutils}-build"
     f_kernel_headers
+    if (( BTC_NO_KERNEL == 1 )); then
+        f_drop_tree "${v_linux}" "${v_linux_headers}"
+    fi
     f_gcc_p1
     f_clib           # glibc OR musl (depending on target registry)
+    f_drop_tree "${v_gcc}-phase1" "${v_glibc}" "${v_glibc}-build" "${v_musl}"
     f_libxcrypt      # glibc-only (skipped for musl targets)
     f_gcc_p2
-    f_kernel_binary
+    f_drop_tree "${v_gcc}-phase2" "${v_gcc}"
+    if (( BTC_NO_KERNEL == 1 )); then
+        echo ">> [SKIP] kernel binary (--no-kernel)"
+    else
+        f_kernel_binary
+    fi
     f_stamp_toolchain
     f_package
 

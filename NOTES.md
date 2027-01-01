@@ -23,7 +23,7 @@ produce target binaries — every target has its own dedicated cross-toolchain.
 
 ### Table-Driven Target Registry
 
-All 22 targets are defined in a single associative array
+All 23 targets are defined in a single associative array
 (`BTC_TARGETS[]`). Each entry specifies eleven fields in pipe-delimited format:
 
     arch|multilib_arch|march|ISA|abi|libc|endian|family|description|min_kernel|gcc_extra
@@ -63,7 +63,8 @@ toolchain version, and source tree that produced it.
 
 - **x86_64 targets**: glibc — full POSIX compatibility for workstation and
   server deployments.
-- **ARM, MIPS, TILE targets**: musl — lightweight, statically-linkable C
+- **cortex-a55 (ARM64)**: glibc, as for the workstation targets.
+- **ARMv7, MIPS, TILE targets**: musl — lightweight, statically-linkable C
   library suitable for embedded cross-compilation and minimal rootfs images.
 
 ## ISA Tiers

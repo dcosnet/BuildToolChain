@@ -1,4 +1,4 @@
-# BTC Quickstart — Version 0.4.4
+# BTC Quickstart — Version 0.5.0
 
 A guide to building your first cross-toolchain with BTC.sh.
 
@@ -34,7 +34,7 @@ executes in four phases:
 ## 3. Build a Cross-Toolchain
 
 ```bash
-# List all 22 available targets
+# List all 23 available targets
 sudo ./BTC.sh --list
 
 # Build a cross-toolchain for AMD Zen3 (Ryzen 5000 / EPYC Milan)
@@ -42,6 +42,9 @@ sudo ./BTC.sh znver3
 
 # Build for Intel Atom Tremont (Elkhart Lake)
 sudo ./BTC.sh atom-tremont
+
+# Build for ARM64 Cortex-A55 tablets, without a kernel
+sudo ./BTC.sh cortex-a55 --no-kernel
 
 # Build for ARMv7 (Raspberry Pi 2/3 32-bit)
 sudo ./BTC.sh armv7
