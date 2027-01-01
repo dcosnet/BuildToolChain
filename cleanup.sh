@@ -74,8 +74,8 @@ case "${TARGET_ID}" in
         FAMILY="mips"; ISA_TAG="MIPS32" ;;
     armv7)
         FAMILY="arm"; ISA_TAG="NEON" ;;
-    tilegx)
-        FAMILY="tile"; ISA_TAG="TILE" ;;
+    cortex-a55)
+        FAMILY="arm64"; ISA_TAG="ASIMD" ;;
     *)
         echo ">> [ERROR] Unknown target_id: ${TARGET_ID}"
         echo ">> Run 'BTC.sh --list' to see registered targets."

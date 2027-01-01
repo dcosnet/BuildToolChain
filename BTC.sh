@@ -32,7 +32,7 @@ readonly BTC_HOST_LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}"
 # manifest, and --help text MUST reference this constant — never hardcode the
 # version string in multiple places.
 # ----------------------------------------------------------------------------
-readonly BTC_VERSION="0.5.0"
+readonly BTC_VERSION="0.6.0"
 
 # ============================================================================
 # 1. AGPL INTERACTIVE LICENSE COMPLIANCE
@@ -138,7 +138,6 @@ EOF
 #    x86_64        | atom-sierraforest  | sierraforest      | SSE4_2| glibc
 #    mipsel        | mipselr2           | mips32r2          | MIPS32 | musl
 #    arm           | armv7              | armv7-a           | NEON   | musl
-#    tilegx        | tilegx             | tilegx            | TILE   | musl
 #    aarch64       | cortex-a55         | armv8.2-a         | ASIMD  | glibc
 #
 #    Host is always an average x86_64 system.  All targets listed above
@@ -205,13 +204,6 @@ BTC_TARGETS[mipselr2]="mipsel|mips|32r2|MIPS32|o32|musl|little|mips|MIPS32R2 Lit
 #    cross-compile portability; glibc armv7 is available as a future
 #    clib variant.
 BTC_TARGETS[armv7]="arm|arm|armv7-a|NEON|eabihf|musl|little|arm|ARMv7-A Hard-Float NEON (Cortex-A7/A9/A15 RPi2/3 32b)|4.9|--with-arch=armv7-a --with-fpu=vfpv3-d16 --with-float=hard --with-mode=thumb --enable-target-optspace --disable-libsanitizer --with-abi=aapcs-linux"
-
-# --- TileGX (Tilera TILE-Gx72/Metor) ---
-#    The Tile architecture is a 64-bit VLIW mesh network processor.
-#    GCC upstream dropped mainline Tile-Gx support after GCC 11, so
-#    I pin GCC 10.3.0 for Tile-Gx targets.  The tilegx triple uses
-#    linux-gnu-abi64.  Uses musl as glibc has no Tile-Gx port.
-BTC_TARGETS[tilegx]="tilegx|tilegx|tilegx|TILE|abi64|musl|little|tile|Tilera TILE-Gx (TILE-Gx72 / TilePro mesh VLIW)|4.14|--with-arch=tilegx --disable-libssp --disable-libquadmath --disable-libatomic"
 
 # --- AArch64 (64-bit ARM) ---
 #    Cortex-A55 is the little core of most 2018+ phone and tablet SoCs and
@@ -350,10 +342,6 @@ function _configure_from_target() {
             TARGET="arm-dcosnet-linux-musleabihf"
             HOST_ARCH="x86_64-pc-linux-gnu"
             ;;
-        tilegx)
-            TARGET="tilegx-dcosnet-linux-gnu"
-            HOST_ARCH="x86_64-pc-linux-gnu"
-            ;;
         *)
             TARGET="${BTC_T_ARCH}-dcosnet-linux-gnu"
             HOST_ARCH="x86_64-pc-linux-gnu"
@@ -381,27 +369,6 @@ function _configure_from_target() {
     if [[ ${safe_threads} -gt ${total_cpus} ]]; then safe_threads=${total_cpus}; fi
     export v_threads="-j${safe_threads}"
 
-    # Reset version overrides to the default baseline before per-target
-    # pinning. Without this reset, calling _configure_from_target twice
-    # in the same process (e.g. test harnesses, or a future batch-build
-    # mode) would leak the tile pin into subsequent non-tile targets.
-    # Single-target builds are unaffected, but the reset is cheap and
-    # makes the function idempotent.
-    v_gcc="${v_gcc_default}"
-    v_linux="${v_linux_default}"
-    v_linux_headers="${v_linux_headers_default}"
-
-    # Pin GCC and Linux versions for Tile-Gx.
-    # GCC upstream dropped mainline Tile-Gx support after GCC 11.
-    # Linux upstream removed the tile architecture in 5.9; the last LTS
-    # series that still builds for tilegx is 5.4.x. Both overrides MUST run
-    # before f_download(), which captures these globals into A_SRC_URL[].
-    if [[ "${BTC_T_FAMILY}" == "tile" ]]; then
-        v_gcc="${v_gcc_tile}"
-        v_linux="${v_linux_tile}"
-        v_linux_headers="${v_linux_headers_tile}"
-    fi
-
     echo ">> [IDENTITY STAMP] ${SYS_LABEL}"
     echo ">> [TARGET] ${BTC_T_ID} — ${BTC_T_DESC}"
     echo ">> [TRIPLE] ${TARGET}"
@@ -424,40 +391,18 @@ export SOURCE_CACHE=${BTC_ARCHIVE}/src
 export RAMDISK_SIZE="12g"
 export BTC_CLEANROOM_FS="tmpfs"
 
-# Upstream Production Matrices (defaults — can be overridden per-target)
-# Versions track the current LFS stable baseline (LFS 13.0+) where practical,
-# bumped forward to the latest point releases that are actually downloadable
-# from upstream mirrors as of ${BTC_VERSION}.
-#
-#   - linux-7.1.7      : latest stable point release on the 7.1.x series
-#   - binutils-2.46.1  : LFS-aligned binutils point release
-#   - gcc-15.3.0       : current GCC stable (LFS 13.0 ships 14.2.0; I bump
-#                        to 15.3.0 to pick up znver4/sierraforest support
-#                        and GCC 15 stricter const-correctness)
-#   - glibc-2.43       : current glibc stable
-#   - musl-1.2.6       : current musl stable
-#
-# Tile-Gx override: tile architecture was REMOVED from mainline Linux in 5.9
-# (commit 65ad263b1d0f). The last LTS series with tile support is 5.4.x, so
-# tile targets are pinned to linux-5.4.302 (LTS) and gcc-10.3.0 (last GCC
-# release with full tile-gx backend). See _configure_from_target() for the
-# runtime override.
-v_linux='linux-7.1.7'
-v_linux_default='linux-7.1.7'
-v_linux_tile='linux-5.4.302'
-v_binutils='binutils-2.46.1'
-v_gcc='gcc-15.3.0'
-v_gcc_default='gcc-15.3.0'
-v_gcc_tile='gcc-10.3.0'
-v_glibc='glibc-2.43'
+# Upstream versions, the same for every target. Each one is the newest stable
+# release of its project. This block is the only place to change them; the
+# rest of the script uses the variables.
+v_linux='linux-7.3.11'
+v_binutils='binutils-2.47'
+v_gcc='gcc-16.2.0'
+v_glibc='glibc-2.44'
 v_libxcrypt='4.5.2'
 v_gmp='gmp-6.3.0'
 v_mpfr='mpfr-4.2.2'
-v_mpc='mpc-1.4.0'
+v_mpc='mpc-1.4.1'
 v_musl='musl-1.2.6'
-v_linux_headers="${v_linux}"
-v_linux_headers_default="${v_linux_default}"
-v_linux_headers_tile="${v_linux_tile}"
 
 # These are set after f_resolve_target:
 # NEWROOT, LOGS, HOST_ARCH, TARGET, TARGET_ARCH, GLOBAL_CFLAGS, GLOBAL_LDFLAGS
@@ -478,7 +423,6 @@ function f_set_paths() {
         SSE4_2)  isa_extra=" -msse4.2" ;;
         NEON)    isa_extra=" -mfpu=neon -mfloat-abi=hard" ;;
         MIPS32)  isa_extra="" ;;
-        TILE)    isa_extra="" ;;
         ASIMD)   isa_extra=" -mtune=${BTC_T_CPU}" ;;   # ASIMD is part of armv8-a
     esac
 
@@ -880,8 +824,18 @@ function f_stamp_toolchain() {
     mapfile -t dirs < <(_btc_exec_dirs)
     (( ${#dirs[@]} > 0 )) || { echo ">> [STRIP] no executable directories under ${NEWROOT}" >&2; return 1; }
 
+    # On x86_64 targets the cleanroom's objcopy and strip process themselves,
+    # and a running program cannot be written to ("Text file busy"). Run them
+    # from a copy outside the tree.
+    local tool_dir tool host_path="${PATH}"
+    tool_dir="$(mktemp -d "${LOGS}/.tools.XXXXXX")"
+    for tool in as objcopy objdump strip; do
+        cp "${NEWROOT}/bin/${TARGET}-${tool}" "${tool_dir}/"
+    done
+    export PATH="${tool_dir}:${PATH}"
+
     # One path per inode: gcc and binutils install hard-linked copies
-    # (gcc / gcc-15.3.0, bin/as / ${TARGET}/bin/as); strip keeps the links.
+    # (gcc / gcc-16.2.0, bin/as / ${TARGET}/bin/as); strip keeps the links.
     local -A seen=()
     local -a failed=()
     local done_n=0 skipped_n=0 inode path
@@ -898,6 +852,8 @@ function f_stamp_toolchain() {
             failed+=("${path#"${NEWROOT}"/}")
         fi
     done < <(find "${dirs[@]}" -type f -printf '%i %p\n' | sort -k2)
+    export PATH="${host_path}"
+    rm -rf -- "${tool_dir}"
 
     echo ">> [STRIP] ${done_n} ELF stamped and stripped, ${skipped_n} non-ELF files left as-is."
     if (( ${#failed[@]} > 0 )); then
@@ -918,13 +874,7 @@ function f_stamp_toolchain() {
 # Only packages consumed by the build sequence are listed.
 # URLs are official upstream mirrors — replace to point at a local mirror.
 #
-# NOTE: A_SRC_URL is declared here as an empty container and populated lazily
-# inside f_download(). This is required because v_linux, v_gcc, and
-# v_linux_headers may be overridden per-target (e.g. tile targets pin
-# linux-5.4.302 and gcc-10.3.0 because mainline dropped tile support in
-# Linux 5.9 and GCC 12). Building the URL table at parse time would bake
-# in the default linux-7.1.x / gcc-15.3.0 URLs and ignore the per-target
-# overrides, causing f_decompress() to look for the wrong tarball later.
+# f_download() fills the table from the version variables.
 #
 # The kernel URL path component (v5.x / v6.x / v7.x) is derived from the
 # major version of v_linux so the script works across kernel series without
@@ -953,16 +903,11 @@ function f_download() {
     cd "${SOURCE_CACHE}"
     echo ">> [ACQUIRE] Downloading upstream source tarballs..."
 
-    # Build the URL table NOW (after any per-target overrides in
-    # _configure_from_target have been applied). The kernel URL path
-    # component (v5.x / v6.x / v7.x) is derived from the major version
-    # of v_linux so tile targets (linux-5.4.x) and mainline targets
-    # (linux-7.1.x) both resolve correctly.
+    # kernel.org sorts the kernels into v6.x, v7.x, ... by major version
     local _linux_major="${v_linux#linux-}"
     _linux_major="${_linux_major%%.*}"
     A_SRC_URL[binutils]="https://ftp.gnu.org/gnu/binutils/${v_binutils}.tar.xz"
     A_SRC_URL[linux]="https://cdn.kernel.org/pub/linux/kernel/v${_linux_major}.x/${v_linux}.tar.xz"
-    A_SRC_URL[linux-headers]="https://cdn.kernel.org/pub/linux/kernel/v${_linux_major}.x/${v_linux_headers}.tar.xz"
     A_SRC_URL[gcc]="https://ftp.gnu.org/gnu/gcc/${v_gcc}/${v_gcc}.tar.xz"
     A_SRC_URL[glibc]="https://ftp.gnu.org/gnu/glibc/${v_glibc}.tar.xz"
     A_SRC_URL[libxcrypt]="https://github.com/besser82/libxcrypt/releases/download/v${v_libxcrypt}/libxcrypt-${v_libxcrypt}.tar.xz"
@@ -1096,10 +1041,6 @@ function f_setup() {
         mipsel)
             # MIPS o32 ABI: lib is the primary lib dir
             ;;
-        tilegx)
-            # Tile-Gx 64-bit: lib64 for abi64
-            ln -sfv lib "${NEWROOT}/lib64" 2>/dev/null || true
-            ;;
     esac
 
     export PATH="${NEWROOT}/bin:${PATH}"
@@ -1126,31 +1067,33 @@ function f_binutils() {
         mipsel)
             binutils_extra="--enable-multilib --with-sysroot=${NEWROOT}"
             ;;
-        tilegx)
-            binutils_extra="--disable-werror"
-            ;;
         *)
             binutils_extra="--enable-default-hash-style=gnu"
             ;;
     esac
 
-    local build_cmd="../${v_binutils}/configure \
+    # --without-debuginfod here and --without-isl for gcc: otherwise both link
+    # against those libraries if the building machine has them, and the tools
+    # do not start on a machine that lacks them. The empty LEXLIB does the same
+    # for flex's libfl, which ar and ranlib do not need.
+    local build_cmd="LEXLIB= ../${v_binutils}/configure \
         --prefix=${NEWROOT} \
         --with-sysroot=${NEWROOT} \
         ${configure_target} \
         --disable-nls \
         --enable-gprofng=no \
+        --without-debuginfod \
         --disable-werror \
         ${binutils_extra}"
 
     f_exec_log "${build_cmd}" "binutils-configure"
-    f_exec_log "make ${v_threads}" "binutils-make"
+    f_exec_log "LEXLIB= make ${v_threads}" "binutils-make"
     f_exec_log "make install" "binutils-install"
 }
 
 # The kernel's ARCH= name for the target. The registry says "mipsel" and
-# "aarch64"; the kernel says "mips" (endianness is a Kconfig choice), "arm64"
-# and, for Tile-Gx, "tilegx" (its Makefile maps that to arch/tile).
+# "aarch64"; the kernel says "mips" (endianness is a Kconfig choice) and
+# "arm64".
 function _btc_kernel_arch() {
     case "${BTC_T_ARCH}" in
         mipsel)  echo mips ;;
@@ -1163,11 +1106,7 @@ function _btc_kernel_arch() {
 function f_kernel_headers() {
     cd "${SOURCES_ACTIVE}"
 
-    # Use stable LTS headers for cross targets that may need older kernels
     local kernel_src="${v_linux}"
-    if [[ "${BTC_T_FAMILY}" == "tile" ]]; then
-        kernel_src="${v_linux_headers}"
-    fi
 
     # For musl targets, I only need sanitized kernel headers (no full
     # kernel source).  For glibc targets I need the full headers.
@@ -1219,7 +1158,7 @@ function f_gcc_p1() {
     case "${BTC_T_ARCH}" in
         x86_64)
             # Enforce 64-bit dynamic linker structural target pathing
-            # GCC >= 15 removed t-linux64; t-linux or config.gcc may carry m64=
+            # t-linux64 carries m64= (checked up to GCC 16)
             if [[ -f gcc/config/i386/t-linux64 ]]; then
                 sed -e '/m64=/s/lib64/lib/' -i.bak gcc/config/i386/t-linux64
             elif [[ -f gcc/config/i386/t-linux ]]; then
@@ -1229,14 +1168,10 @@ function f_gcc_p1() {
             fi
             ;;
         arm)
-            # ARM: default to hard-float ABI
-            sed -e 's/#define DEFAULT_ABI_FLOAT SoftF/SoftF_HARDFP/' -i.bak gcc/config/arm/linux-eabi.h 2>/dev/null || true
+            # ARM: --with-float=hard in the registry sets the hard-float ABI
             ;;
         mipsel)
             # MIPS: default to o32 ABI, soft-float
-            ;;
-        tilegx)
-            # Tile-Gx: no special patches needed for GCC 10.3.0
             ;;
         aarch64)
             # lib64 -> lib, as on x86_64
@@ -1249,7 +1184,7 @@ function f_gcc_p1() {
     # Base configure flags common to all targets.
     #
     # --with-cpu is x86_64-only — see f_gcc_p2() for the same rationale.
-    # ARM, MIPS, and Tile-Gx carry their per-target --with-* hints via
+    # ARM and MIPS carry their per-target --with-* hints via
     # BTC_T_GCC_EXTRA (set in the registry) which is appended below.
     local gcc_p1_arch_flags=""
     if [[ "${BTC_T_ARCH}" == "x86_64" ]]; then
@@ -1266,6 +1201,7 @@ function f_gcc_p1() {
         --enable-default-pie \
         --enable-default-ssp \
         --disable-nls \
+        --without-isl \
         --disable-shared \
         --disable-threads \
         --disable-libatomic \
@@ -1384,7 +1320,7 @@ function f_libxcrypt() {
 
 function f_musl() {
     # musl: lightweight C library for cross-compilation
-    # Used by mipsel, armv7, and tilegx targets.
+    # Used by the mipsel and armv7 targets.
     # Reference: CLFS (Cross Linux From Scratch) musl cross-compiler chapter.
     cd "${SOURCES_ACTIVE}"
     f_decompress "${v_musl}.tar.gz"
@@ -1411,9 +1347,6 @@ function f_musl() {
             ;;
         mipsel)
             musl_configure="${musl_configure} CFLAGS=\"-O2 -march=mips32r2 -mabi=32 -msoft-float\""
-            ;;
-        tilegx)
-            musl_configure="${musl_configure} CFLAGS=\"-O2 -march=tilegx\""
             ;;
     esac
 
@@ -1464,8 +1397,8 @@ function f_gcc_p2() {
     # /usr/${TARGET} on the building machine, and every later build for
     # that target links against the old copy.
     #
-    # --with-cpu is x86_64-only.  ARM, MIPS, and Tile-Gx configure
-    # backends reject --with-cpu=<march> (they want --with-cpu=<cpu>
+    # --with-cpu is x86_64-only.  ARM and MIPS configure backends
+    # reject --with-cpu=<march> (they want --with-cpu=<cpu>
     # e.g. cortex-a9, not the architecture name).  Those targets
     # already carry --with-arch=<arch> via BTC_T_GCC_EXTRA from the
     # registry, so I omit --with-cpu entirely for non-x86_64 to
@@ -1493,6 +1426,7 @@ function f_gcc_p2() {
         --enable-default-ssp \
         --enable-threads=posix \
         --disable-bootstrap \
+        --without-isl \
         LDFLAGS=\"-Wl,-rpath,/usr/lib/../lib\""
 
     # Per-C-library configure adjustments.
@@ -1557,9 +1491,6 @@ function f_gcc_p2() {
 # --- 8f. Kernel Binary (architecture-aware) ---
 function f_kernel_binary() {
     local kernel_src="${v_linux}"
-    if [[ "${BTC_T_FAMILY}" == "tile" ]]; then
-        kernel_src="${v_linux_headers}"
-    fi
 
     cd "${SOURCES_ACTIVE}/${kernel_src}"
 
@@ -1590,28 +1521,16 @@ function f_kernel_binary() {
     # ${LOGS}/kernel-bin-defconfig.log — matching every other build step
     # in the pipeline.  A defconfig failure surfaces inline via the
     # [FAILED] block rather than as a bare error on stdout.
-    #
-    # Tile-Gx defconfig dispatch: tilegx_defconfig is the preferred
-    # target.  On kernels where mainline removed tilegx_defconfig,
-    # step down to the generic `defconfig` (which still respects
-    # ARCH=tilegx).  Non-tile targets treat a defconfig failure as a
-    # hard error and return 1.
     local defconfig_target
     case "${BTC_T_ARCH}" in
         arm)    defconfig_target="multi_v7_defconfig" ;;   # universal ARMv7
         mipsel) defconfig_target="malta_defconfig"      ;;   # reference MIPS32
-        tilegx) defconfig_target="tilegx_defconfig"    ;;   # tile-specific
         *)      defconfig_target="defconfig"           ;;
     esac
 
     if ! f_exec_log "make ARCH=${kernel_arch} ${defconfig_target}" "kernel-bin-defconfig"; then
-        [[ "${BTC_T_ARCH}" == "tilegx" ]] || {
-            echo ">> [ERROR] ${defconfig_target} failed for ${kernel_src}."
-            return 1
-        }
-        # Tile-Gx step-down: tilegx_defconfig not present in this kernel.
-        echo ">> [SIG] ${defconfig_target} absent in ${kernel_src}; stepping down to defconfig."
-        f_exec_log "make ARCH=${kernel_arch} defconfig" "kernel-bin-defconfig"
+        echo ">> [ERROR] ${defconfig_target} failed for ${kernel_src}."
+        return 1
     fi
 
     # Inject Custom Enterprise Swarm Labels & Architecture Parameters
@@ -1620,7 +1539,7 @@ function f_kernel_binary() {
     # `make` command line below, NOT written into CONFIG_LOCALVERSION here.
     # Writing it to .config AND passing it on the make command line would
     # concatenate the two, producing a version string like
-    #   "7.1.7-dcosnet-DCOSNET-BROADWELL-AVX2-LTO-dcosnet-DCOSNET-BROADWELL-AVX2-LTO"
+    #   "7.3.11-dcosnet-DCOSNET-BROADWELL-AVX2-LTO-dcosnet-DCOSNET-BROADWELL-AVX2-LTO"
     # which exceeds the kernel's 64-byte UTS_RELEASE limit and aborts the
     # build at utsrelease.h generation with "exceeds 64 characters".
     # Pick ONE source of truth — the make command line is the LFS convention.
@@ -1678,10 +1597,6 @@ function f_kernel_binary() {
             ;;
         mipsel)
             cp -v vmlinux "${NEWROOT}/boot/vmlinuz-${v_linux}-${SYS_LABEL}"
-            ;;
-        tilegx)
-            cp -v arch/tile/boot/vmlinux "${NEWROOT}/boot/vmlinuz-${v_linux}-${SYS_LABEL}" 2>/dev/null || \
-                cp -v vmlinux "${NEWROOT}/boot/vmlinuz-${v_linux}-${SYS_LABEL}"
             ;;
     esac
 
@@ -1896,7 +1811,7 @@ function f_main() {
     f_drop_tree "${v_binutils}" "${v_binutils}-build"
     f_kernel_headers
     if (( BTC_NO_KERNEL == 1 )); then
-        f_drop_tree "${v_linux}" "${v_linux_headers}"
+        f_drop_tree "${v_linux}"
     fi
     f_gcc_p1
     f_clib           # glibc OR musl (depending on target registry)

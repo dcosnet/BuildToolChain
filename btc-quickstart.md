@@ -1,4 +1,4 @@
-# BTC Quickstart — Version 0.5.0
+# BTC Quickstart — Version 0.6.0
 
 A guide to building your first cross-toolchain with BTC.sh.
 
@@ -9,7 +9,7 @@ A guide to building your first cross-toolchain with BTC.sh.
 | Host OS     | Any Linux distribution with native GCC (Debian, Arch, Fedora, Source Mage, etc.) |
 | Permissions | Root (EUID 0) — required for tmpfs mounting and forensic xattr stamping |
 | Storage     | `/opt/BTC` — persistent location for logs, golden image tarballs, and source cache |
-| RAM         | 8 GB minimum for x86_64 targets; 4 GB for ARM/MIPS/TILE targets |
+| RAM         | 8 GB minimum for x86_64 targets; 4 GB for ARM/MIPS targets |
 
 ## 2. The Pipeline
 
@@ -34,7 +34,7 @@ executes in four phases:
 ## 3. Build a Cross-Toolchain
 
 ```bash
-# List all 23 available targets
+# List all 22 available targets
 sudo ./BTC.sh --list
 
 # Build a cross-toolchain for AMD Zen3 (Ryzen 5000 / EPYC Milan)

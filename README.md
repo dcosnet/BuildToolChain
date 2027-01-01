@@ -1,10 +1,10 @@
 # BTC.sh (Build Tool Chain)
-## Version 0.5.0
+## Version 0.6.0
 
 BTC.sh is a bare-metal, cleanroom toolchain generation engine designed for
 independent infrastructure. It produces hardened, microarchitecture-optimized
-cross-toolchains across 23 target configurations spanning Intel, AMD, ARM,
-MIPS, and Tilera TILE-Gx processors.
+cross-toolchains across 22 target configurations spanning Intel, AMD, ARM,
+and MIPS processors.
 
 The project treats the build process as a forensic exercise: it does not simply
 compile code — it instantiates a clean build environment in volatile memory,
@@ -13,7 +13,7 @@ the build's health via integrated thermal and entropy sentinels.
 
 ## Cross-Compilation Targets
 
-BTC.sh 0.5.0 supports 23 targets organized into six families. Target selection is
+BTC.sh 0.6.0 supports 22 targets organized into six families. Target selection is
 driven by an associative array registry — a table-driven design following PEP
 868 and MISRA conventions.
 
@@ -62,13 +62,12 @@ driven by an associative array registry — a table-driven design following PEP
 |--------------|--------------|--------------------|-------|-----------|---------------------------------------------|
 | `cortex-a55` | aarch64      | armv8.2-a          | ASIMD | glibc     | ARM64 Cortex-A55 and newer (Allwinner A523) |
 
-### Embedded / Non-x86 (3 targets)
+### Embedded / Non-x86 (2 targets)
 
 | Target ID  | Architecture | Microarchitecture | ISA    | C Library | Description                                         |
 |------------|--------------|--------------------|--------|-----------|-----------------------------------------------------|
 | `mipselr2` | mipsel       | mips32r2           | MIPS32 | musl      | MIPS32R2 LE o32 (MALTA / embedded routers)          |
 | `armv7`    | arm          | armv7-a            | NEON   | musl      | ARMv7-A HF NEON (Cortex-A7/A9/A15, RPi 2/3 32-bit) |
-| `tilegx`   | tilegx       | tilegx             | TILE   | musl      | Tilera TILE-Gx72 (mesh VLIW)                         |
 
 ## ISA Tier Architecture
 
@@ -83,7 +82,7 @@ ensure the cross-compiler defaults to the target microarchitecture:
 | SSE4_2   | `-msse4.2`                                          |
 | NEON     | `-mfpu=neon -mfloat-abi=hard`                       |
 | MIPS32   | (per-target: `--with-arch=mips32r2 --with-float=soft`) |
-| TILE     | (per-target: `--with-arch=tilegx`)                  |
+| ASIMD    | `-mtune=<cpu>`                                      |
 
 The SSE4_2 tier exists because Intel Atom and AMD APU low-power cores lack AVX
 support entirely.
@@ -106,8 +105,8 @@ sudo ./BTC.sh --list
 
 ## Architectural Pillars
 
-Built to LFS 13.0 stable standards (Binutils 2.46,
-GCC 14.2.0, Glibc 2.41, musl 1.2.5). No pre-built binaries — every toolchain
+Built from current stable releases (Binutils 2.47, GCC 16.2.0,
+Glibc 2.44, musl 1.2.6, Linux 7.3.11). No pre-built binaries — every toolchain
 is compiled from source on your hardware.
 
 **Silicon Identity.** Every binary produced by a BTC.sh toolchain includes

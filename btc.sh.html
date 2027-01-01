@@ -124,7 +124,7 @@
 
 <h1>BTC.sh</h1>
 
-<p class="meta">A technical deep-dive into BTC.sh 0.5.0 — the bare-metal toolchain build that produces forensically-stamped GCC cross-compilers for 23 target architectures, integrates with Gentoo, Source Mage, Lunar Linux, LEDE/OpenWrt, and generic Makefile workflows, and binds every binary to its origin through three tiers of cryptographic identity.</p>
+<p class="meta">A technical deep-dive into BTC.sh 0.6.0 — the bare-metal toolchain build that produces forensically-stamped GCC cross-compilers for 22 targets, integrates with Gentoo, Source Mage, Lunar Linux, LEDE/OpenWrt, and generic Makefile workflows, and binds every binary to its origin through three tiers of cryptographic identity.</p>
 
 <p>There is a specific kind of supply-chain paranoia that is not satisfied by verifying checksums against an upstream release artifact. It wants to know which physical machine compiled the binary, what microarchitecture it was optimized for, which version of the kernel headers were in play, and whether the build environment was the same one that produced every other binary in the deployment. It wants a forensic trail baked into the ELF binary itself — not in a log file that can be deleted, not in a database that can be altered, but in a <code>.note</code> section that survives strip operations, filesystem copies, and package manager reinstallations.</p>
 
@@ -136,34 +136,34 @@
 
 <p>BTC.sh builds inside a <strong>ramfs cleanroom</strong> — a volatile filesystem mounted at <code>/usr/src/DCOSNET-{LABEL}-cleanroom/</code> that is created fresh on every invocation and unmounted after packaging. This is not an aesthetic preference. Building on ramfs eliminates I/O wear on SSDs during multi-hour LTO builds (GCC Stage 2 with Link-Time Optimization on 28 threads can run for 45 minutes), guarantees a pristine environment with no stale files from previous runs, and ensures that the build cannot be contaminated by artifacts from the host filesystem. The cleanroom path encodes the full system identity: for a native haswell build, it becomes <code>/usr/src/DCOSNET-HASWELL-AVX2-LTO-cleanroom/</code> — the microarchitecture, ISA tier, and optimization mode are all in the directory name.</p>
 
-<p>The upstream version matrix is defined as a flat set of variables near the top of the script, one per package. As of BTC 0.4.1, the current matrix targets these upstream releases:</p>
+<p>The upstream version matrix is defined as a flat set of variables near the top of the script, one per package. The current matrix targets these upstream releases:</p>
 
 <table>
 <thead>
 <tr><th>Package</th><th>Version</th><th>Upstream</th></tr>
 </thead>
 <tbody>
-<tr><td>Linux Kernel</td><td>7.1</td><td>cdn.kernel.org</td></tr>
-<tr><td>Binutils</td><td>2.46.1</td><td>ftp.gnu.org</td></tr>
-<tr><td>GCC</td><td>15.3.0</td><td>ftp.gnu.org</td></tr>
-<tr><td>Glibc</td><td>2.43</td><td>ftp.gnu.org</td></tr>
+<tr><td>Linux Kernel</td><td>7.3.11</td><td>cdn.kernel.org</td></tr>
+<tr><td>Binutils</td><td>2.47</td><td>ftp.gnu.org</td></tr>
+<tr><td>GCC</td><td>16.2.0</td><td>ftp.gnu.org</td></tr>
+<tr><td>Glibc</td><td>2.44</td><td>ftp.gnu.org</td></tr>
 <tr><td>Musl</td><td>1.2.6</td><td>musl.libc.org</td></tr>
 <tr><td>GMP</td><td>6.3.0</td><td>ftp.gnu.org</td></tr>
 <tr><td>MPFR</td><td>4.2.2</td><td>ftp.gnu.org</td></tr>
-<tr><td>MPC</td><td>1.4.0</td><td>ftp.gnu.org</td></tr>
+<tr><td>MPC</td><td>1.4.1</td><td>ftp.gnu.org</td></tr>
 <tr><td>libxcrypt</td><td>4.5.2</td><td>github.com/besser82</td></tr>
 </tbody>
 </table>
 
-<p>All source URLs are centralized in a single Bash associative array called <code>A_SRC_URL</code>, keyed by package name. This is the authoritative source of truth — change a URL here and every download, checksum, and decompress operation follows. The array maps each key to its official upstream mirror, constructing the filename from the version variable: <code>${v_binutils}.tar.xz</code> resolves to <code>binutils-2.46.1.tar.xz</code> and fetches from <code>ftp.gnu.org/gnu/binutils/</code>. The download function, <code>f_download()</code>, iterates this array and fetches each tarball with <code>wget -nc</code> (no-clobber, idempotent — safe to re-run). Every file is then validated with <code>_archive_sane()</code>, which runs <code>tar -tf</code> on the downloaded archive to confirm it is not truncated or corrupt. Files that fail validation are deleted and re-fetched automatically. Per-file md5 and sha512 checksums are written to <code>${LOGS}/checksums/</code> for audit trails.</p>
+<p>All source URLs are centralized in a single Bash associative array called <code>A_SRC_URL</code>, keyed by package name. This is the authoritative source of truth — change a URL here and every download, checksum, and decompress operation follows. The array maps each key to its official upstream mirror, constructing the filename from the version variable: <code>${v_binutils}.tar.xz</code> resolves to <code>binutils-2.47.tar.xz</code> and fetches from <code>ftp.gnu.org/gnu/binutils/</code>. The download function, <code>f_download()</code>, iterates this array and fetches each tarball with <code>wget -nc</code> (no-clobber, idempotent — safe to re-run). Every file is then validated with <code>_archive_sane()</code>, which runs <code>tar -tf</code> on the downloaded archive to confirm it is not truncated or corrupt. Files that fail validation are deleted and re-fetched automatically. Per-file md5 and sha512 checksums are written to <code>${LOGS}/checksums/</code> for audit trails.</p>
 
 <hr>
 
-<h2>Twenty-Two Targets, Five Families, Six ISA Tiers</h2>
+<h2>Twenty-Two Targets, Six Families, Six ISA Tiers</h2>
 
 <p>The target registry is a Bash associative array called <code>BTC_TARGETS</code> where each key is a target identifier and each value is a pipe-delimited specification string containing eleven fields: architecture, CPU, microarchitecture march, ISA tier, ABI, C library, endianness, family, human-readable description, minimum kernel version, and GCC-extra configure flags. The table-driven design follows PEP 868's pattern for dispatch tables and MISRA C's preference for data over control flow — the build logic never contains hardcoded architecture strings, only lookups into this registry.</p>
 
-<p>The twenty-two targets span five families:</p>
+<p>The twenty-two targets span six families:</p>
 
 <table>
 <thead>
@@ -175,7 +175,7 @@
 <tr><td>AMD APU (mobile)</td><td>apu-zn1, apu-zn2, apu-zn3, apu-zn4</td><td>AVX2</td><td>glibc</td></tr>
 <tr><td>Intel Atom (embedded)</td><td>silvermont, goldmont, tremont, sierraforest</td><td>SSE4.2</td><td>glibc</td></tr>
 <tr><td>ARM64</td><td>cortex-a55</td><td>ASIMD</td><td>glibc</td></tr>
-<tr><td>Embedded</td><td>mipselr2, armv7, tilegx</td><td>MIPS32 / NEON / TILE</td><td>musl</td></tr>
+<tr><td>Embedded</td><td>mipselr2, armv7</td><td>MIPS32 / NEON</td><td>musl</td></tr>
 </tbody>
 </table>
 
@@ -199,7 +199,7 @@
 <li><strong><code>f_clib</code></strong> — Build the C library. For glibc targets, this runs the full glibc configure/make/install into the sysroot. For musl targets, it builds musl as a static+shared combo. The dispatch is driven by the <code>BTC_T_CLIB</code> field from the target registry — no conditional logic in the build function itself.</li>
 <li><strong><code>f_libxcrypt</code></strong> — Build libxcrypt (extended crypt library for bcrypt, scrypt, yescrypt). Skipped entirely for musl targets since musl has built-in crypt support. This is gated by a simple check: if <code>BTC_T_CLIB == "musl"</code>, print a skip message and return.</li>
 <li><strong><code>f_gcc_p2</code></strong> — Build GCC Stage 2 (full compiler: C, C++, Fortran, with LTO, PIE, and Stack Smashing Protection enabled). This stage links against the just-built C library, so every binary it produces is natively bound to the target's runtime. GCC is configured with <code>--with-arch={march}</code>, <code>--with-cpu={march}</code>, <code>--enable-lto</code>, <code>--enable-default-pie</code>, <code>--enable-default-ssp</code>, and the architecture-specific extra flags from the target registry.</li>
-<li><strong><code>f_kernel_binary</code></strong> — Cross-compile a kernel binary for the target architecture. The appropriate <code>defconfig</code> is selected per-arch (<code>multi_v7_defconfig</code> for ARM, <code>malta_defconfig</code> for MIPS, <code>tilegx_defconfig</code> for Tile-Gx, plain <code>defconfig</code> for x86_64). Enterprise hardening flags are injected (<code>CONFIG_MODULES=n</code>, <code>CONFIG_KALLSYMS=n</code>, <code>CONFIG_DEBUG_FS=n</code>), the kernel is stamped with <code>CONFIG_LOCALVERSION=-dcosnet-{LABEL}</code>, and cross-compiled with <code>ARCH={arch} CROSS_COMPILE={triple}-</code>. After the build, every binary in the sysroot is stamped with <code>f_stamp_binary()</code>.</li>
+<li><strong><code>f_kernel_binary</code></strong> — Cross-compile a kernel binary for the target architecture. The appropriate <code>defconfig</code> is selected per-arch (<code>multi_v7_defconfig</code> for ARM, <code>malta_defconfig</code> for MIPS, plain <code>defconfig</code> for x86_64). Enterprise hardening flags are injected (<code>CONFIG_MODULES=n</code>, <code>CONFIG_KALLSYMS=n</code>, <code>CONFIG_DEBUG_FS=n</code>), the kernel is stamped with <code>CONFIG_LOCALVERSION=-dcosnet-{LABEL}</code>, and cross-compiled with <code>ARCH={arch} CROSS_COMPILE={triple}-</code>. After the build, every binary in the sysroot is stamped with <code>f_stamp_binary()</code>.</li>
 <li><strong><code>f_package</code></strong> — Package the entire sysroot as a golden image tarball (<code>{SYS_LABEL}-toolchain-golden.tar.xz</code>) with a JSON manifest sidecar containing the full build metadata.</li>
 </ol>
 
@@ -223,7 +223,7 @@
 .long 1              /* type    */
 1: .asciz "DCOSNET"  /* owner   */
 2: .align 4
-3: .ascii "Org: dcos.net|K:linux-7.1|Arch:haswell|Label:DCOSNET-HASWELL-AVX2-LTO|..."
+3: .ascii "Org: dcos.net|K:linux-7.3.11|Arch:haswell|Label:DCOSNET-HASWELL-AVX2-LTO|..."
 4: .align 4</code></pre>
 
 <h3>Layer 2: Extended Filesystem Attributes</h3>
@@ -385,6 +385,6 @@ make CROSS_COMPILE="${TRIPLE}-" ARCH=$(jq -r .target_arch "$MANIFEST")</code></p
 
 <p>Sorcery-go's <code>pkg/toolchain/btc.go</code> reads this manifest to populate its <code>BTCStamp</code> struct. Fester's <code>backend/toolchain/btc.py</code> reads it to configure per-node build environments. A standalone user can <code>jq</code> it to extract whatever they need. The manifest is the reason the golden image is not just a tarball — it is a self-describing artifact that carries its own configuration documentation.</p>
 
-<p class="footnote"><em>BTC.sh is developed by dcos.net and released under AGPL-3.0-or-later. The reference implementation discussed here is version 0.4.1. Source Mage GNU/Linux is developed at sourcemage.org under its own project governance. Gentoo, Lunar Linux, LEDE, and OpenWrt are the respective trademarks of their communities.</em></p>
+<p class="footnote"><em>BTC.sh is developed by dcos.net and released under AGPL-3.0-or-later. The reference implementation discussed here is version 0.6.0. Source Mage GNU/Linux is developed at sourcemage.org under its own project governance. Gentoo, Lunar Linux, LEDE, and OpenWrt are the respective trademarks of their communities.</em></p>
 
 </body></html>

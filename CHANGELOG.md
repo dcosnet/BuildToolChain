@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.6.0] - 2027-01-01
+
+Current upstream releases, and toolchains that run on other machines.
+
+### Changed
+- binutils 2.47, GCC 16.2.0, glibc 2.44, MPC 1.4.1, Linux 7.3.11
+- `cleanup.sh` knows `cortex-a55`
+- The tools no longer link against libdebuginfod, libisl and libfl from the
+  building machine. They need only its C library version or newer, and
+  libzstd if it was there at build time. GCC's Graphite loop options
+  (`-floop-nest-optimize` and similar) need libisl and are not available
+
+### Fixed
+- x86_64 targets finish: `objcopy` and `strip` of the new toolchain stopped
+  with "Text file busy" when they came to stamp themselves, and no image
+  was written. Stamping uses a copy of the tools
+
+### Removed
+- Target `tilegx`, 22 targets in all: neither musl nor the pinned Linux
+  5.4 has Tile-Gx code, so it could not be built. The versions pinned for
+  it are gone too; every target uses the same releases
+- A patch to GCC's ARM float default that matched nothing;
+  `--with-float=hard` sets it
+
 ## [0.5.0] - 2027-01-01
 
 Cross targets build and run from start to finish: `cortex-a55` is new, and

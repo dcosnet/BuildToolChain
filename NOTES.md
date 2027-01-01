@@ -23,7 +23,7 @@ produce target binaries — every target has its own dedicated cross-toolchain.
 
 ### Table-Driven Target Registry
 
-All 23 targets are defined in a single associative array
+All 22 targets are defined in a single associative array
 (`BTC_TARGETS[]`). Each entry specifies eleven fields in pipe-delimited format:
 
     arch|multilib_arch|march|ISA|abi|libc|endian|family|description|min_kernel|gcc_extra
@@ -64,7 +64,7 @@ toolchain version, and source tree that produced it.
 - **x86_64 targets**: glibc — full POSIX compatibility for workstation and
   server deployments.
 - **cortex-a55 (ARM64)**: glibc, as for the workstation targets.
-- **ARMv7, MIPS, TILE targets**: musl — lightweight, statically-linkable C
+- **ARMv7, MIPS targets**: musl — lightweight, statically-linkable C
   library suitable for embedded cross-compilation and minimal rootfs images.
 
 ## ISA Tiers
@@ -81,39 +81,36 @@ determines the optimization flags passed to GCC:
 |              | atom-tremont, atom-sierraforest               |                                    |
 | NEON         | armv7                                         | -mfpu=neon -mfloat-abi=hard        |
 | MIPS32       | mipselr2                                      | (march set per target)             |
-| TILE         | tilegx                                        | (arch set per target)              |
+| ASIMD        | cortex-a55                                    | -mtune=cortex-a55                  |
 
 The SSE4_2 tier exists because Intel Atom and AMD APU low-power cores lack
 AVX support. GCC is configured with `--with-arch=<march>` in both Stage 1
 and Stage 2 to ensure the cross-compiler defaults to the correct target
 microarchitecture. `--with-cpu=<march>` is added for x86_64 targets only —
-ARM, MIPS, and TILE backends reject `--with-cpu=<arch>` (they want a CPU
+ARM and MIPS backends reject `--with-cpu=<arch>` (they want a CPU
 name like `cortex-a9`, not an architecture name like `armv7-a`) and instead
 carry their per-target `--with-*` hints via `BTC_T_GCC_EXTRA`.
 
-## LFS Base Standards
+## Upstream Versions
 
-BTC.sh follows Linux From Scratch 13.0 stable (released 2024-09-01), bumped
-forward to the latest point releases actually downloadable from upstream
-mirrors as of v0.4.2:
+BTC.sh follows the build method of Linux From Scratch and uses the newest
+stable release of each project:
 
-- Binutils 2.46.1  (LFS 13.0 ships 2.46)
-- GCC 15.3.0       (LFS 13.0 ships 14.2.0; bumped to 15.3.0 for znver4 /
-                    sierraforest march support and GCC 15 stricter
-                    const-correctness — requires `-Wno-error` for
-                    libxcrypt 4.5.2, which `f_libxcrypt()` already passes)
-- Glibc 2.43       (LFS 13.0 ships 2.41)
-- musl 1.2.6       (LFS 13.0 ships 1.2.5)
-- Linux 7.1.7      (latest 7.1.x point release; LFS 13.0 ships 6.10)
-- Tile-Gx override: Linux 5.4.302 LTS + GCC 10.3.0 (mainline dropped
-                    tile in Linux 5.9 / GCC 12)
+- Binutils 2.47
+- GCC 16.2.0       (libxcrypt 4.5.2 needs `-Wno-error` since GCC 15;
+                    `f_libxcrypt()` passes it)
+- Glibc 2.44
+- musl 1.2.6
+- Linux 7.3.11
+- GMP 6.3.0, MPFR 4.2.2, MPC 1.4.1
+- libxcrypt 4.5.2
 
 ## C Library Selection Rationale
 
 - **glibc** is used for x86_64 targets (including Atom and APU) because
   deployment environments typically have full development infrastructure,
   large rootfs, and require maximum POSIX compatibility.
-- **musl** is used for ARM, MIPS, and TILE targets where disk space is
+- **musl** is used for 32-bit ARM and MIPS targets where disk space is
   constrained and static linking is frequently required for embedded
   deployment.
 
