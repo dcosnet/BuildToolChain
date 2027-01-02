@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.7.0] - 2027-01-01
+
+### Added
+- Target `cortex-x1` (ARM64, glibc), 25 targets in all: phones with
+  Cortex-X1 + A55 cores such as the Pixel 6 and 7 (Google Tensor G1, G2),
+  for Linux 5.10 and newer
+- Target `cortex-a77` (ARM64, glibc): phones with Cortex-A77 + A55 cores
+  such as the OnePlus 8 and 8 Pro (Snapdragon 865), for Linux 4.19 and
+  newer
+- Target `cortex-a73` (ARM64, glibc): phones with Cortex-A73 + A53 cores
+  such as the OnePlus 5 and 5T (Snapdragon 835), for Linux 4.4 and newer.
+  These cores are ARMv8.0 and cannot run programs built for `cortex-a55`.
+  The compiler works around the Cortex-A53 errata 835769 and 843419 by
+  default
+
 ## [0.6.0] - 2027-01-01
 
 Current upstream releases, and toolchains that run on other machines.

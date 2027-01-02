@@ -23,7 +23,7 @@ produce target binaries — every target has its own dedicated cross-toolchain.
 
 ### Table-Driven Target Registry
 
-All 22 targets are defined in a single associative array
+All 25 targets are defined in a single associative array
 (`BTC_TARGETS[]`). Each entry specifies eleven fields in pipe-delimited format:
 
     arch|multilib_arch|march|ISA|abi|libc|endian|family|description|min_kernel|gcc_extra
@@ -63,7 +63,8 @@ toolchain version, and source tree that produced it.
 
 - **x86_64 targets**: glibc — full POSIX compatibility for workstation and
   server deployments.
-- **cortex-a55 (ARM64)**: glibc, as for the workstation targets.
+- **cortex-a55, cortex-a73, cortex-a77, cortex-x1 (ARM64)**: glibc, as for
+  the workstation targets.
 - **ARMv7, MIPS targets**: musl — lightweight, statically-linkable C
   library suitable for embedded cross-compilation and minimal rootfs images.
 
@@ -82,6 +83,9 @@ determines the optimization flags passed to GCC:
 | NEON         | armv7                                         | -mfpu=neon -mfloat-abi=hard        |
 | MIPS32       | mipselr2                                      | (march set per target)             |
 | ASIMD        | cortex-a55                                    | -mtune=cortex-a55                  |
+|              | cortex-a73                                    | -mtune=cortex-a73.cortex-a53       |
+|              | cortex-a77                                    | -mtune=cortex-a77                  |
+|              | cortex-x1                                     | -mtune=cortex-x1                   |
 
 The SSE4_2 tier exists because Intel Atom and AMD APU low-power cores lack
 AVX support. GCC is configured with `--with-arch=<march>` in both Stage 1

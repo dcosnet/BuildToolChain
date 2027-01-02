@@ -26,7 +26,7 @@ SOURCES_ACTIVE="/usr/src"
 # The original cleanup.sh hardcoded DCOSNET-HASWELL-AVX2-LTO. We default
 # to the same target so behavior is unchanged for users who run the script
 # with no arguments, but expose the full SYS_LABEL derivation so any of the
-# 22 registered targets can be cleaned up by passing its target_id.
+# 25 registered targets can be cleaned up by passing its target_id.
 TARGET_ID="${1:-haswell}"
 
 # --- Resolve BTC_VERSION -------------------------------------------------
@@ -74,7 +74,7 @@ case "${TARGET_ID}" in
         FAMILY="mips"; ISA_TAG="MIPS32" ;;
     armv7)
         FAMILY="arm"; ISA_TAG="NEON" ;;
-    cortex-a55)
+    cortex-a55|cortex-a73|cortex-a77|cortex-x1)
         FAMILY="arm64"; ISA_TAG="ASIMD" ;;
     *)
         echo ">> [ERROR] Unknown target_id: ${TARGET_ID}"

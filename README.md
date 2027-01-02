@@ -1,5 +1,5 @@
 # BTC.sh (Build Tool Chain)
-## Version 0.6.0
+## Version 0.7.0
 
 BTC.sh is a bare-metal, cleanroom toolchain generation engine designed for
 independent infrastructure. It produces hardened, microarchitecture-optimized
@@ -13,7 +13,7 @@ the build's health via integrated thermal and entropy sentinels.
 
 ## Cross-Compilation Targets
 
-BTC.sh 0.6.0 supports 22 targets organized into six families. Target selection is
+BTC.sh 0.7.0 supports 25 targets organized into six families. Target selection is
 driven by an associative array registry — a table-driven design following PEP
 868 and MISRA conventions.
 
@@ -56,11 +56,14 @@ driven by an associative array registry — a table-driven design following PEP
 | `atom-tremont`       | tremont            | SSE4_2  | glibc     | Atom Tremont — Elkhart Lake (x6000E series)               |
 | `atom-sierraforest`  | sierraforest       | SSE4_2  | glibc     | Atom Sierra Forest — x7000RE E-core cluster               |
 
-### ARM64 tablets and boards (1 target)
+### ARM64 phones, tablets and boards (4 targets)
 
 | Target ID    | Architecture | Microarchitecture | ISA   | C Library | Description                                 |
 |--------------|--------------|--------------------|-------|-----------|---------------------------------------------|
 | `cortex-a55` | aarch64      | armv8.2-a          | ASIMD | glibc     | ARM64 Cortex-A55 and newer (Allwinner A523) |
+| `cortex-a73` | aarch64      | armv8-a+crc        | ASIMD | glibc     | Cortex-A73 + A53 (Snapdragon 835, OnePlus 5/5T) |
+| `cortex-a77` | aarch64      | armv8.2-a+fp16+rcpc+dotprod | ASIMD | glibc | Cortex-A77 + A55 (Snapdragon 865, OnePlus 8/8 Pro) |
+| `cortex-x1`  | aarch64      | armv8.2-a+fp16+rcpc+dotprod | ASIMD | glibc | Cortex-X1 + A55 (Google Tensor G1/G2, Pixel 6/7) |
 
 ### Embedded / Non-x86 (2 targets)
 

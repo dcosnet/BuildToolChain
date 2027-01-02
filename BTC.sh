@@ -32,7 +32,7 @@ readonly BTC_HOST_LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}"
 # manifest, and --help text MUST reference this constant — never hardcode the
 # version string in multiple places.
 # ----------------------------------------------------------------------------
-readonly BTC_VERSION="0.6.0"
+readonly BTC_VERSION="0.7.0"
 
 # ============================================================================
 # 1. AGPL INTERACTIVE LICENSE COMPLIANCE
@@ -139,6 +139,9 @@ EOF
 #    mipsel        | mipselr2           | mips32r2          | MIPS32 | musl
 #    arm           | armv7              | armv7-a           | NEON   | musl
 #    aarch64       | cortex-a55         | armv8.2-a         | ASIMD  | glibc
+#    aarch64       | cortex-a73         | armv8-a+crc       | ASIMD  | glibc
+#    aarch64       | cortex-a77         | armv8.2-a+...     | ASIMD  | glibc
+#    aarch64       | cortex-x1          | armv8.2-a+...     | ASIMD  | glibc
 #
 #    Host is always an average x86_64 system.  All targets listed above
 #    are CROSS-COMPILATION targets (CROSS_MODE=1).  The --native flag
@@ -211,6 +214,18 @@ BTC_TARGETS[armv7]="arm|arm|armv7-a|NEON|eabihf|musl|little|arm|ARMv7-A Hard-Flo
 #    every A55 implements; crypto and dotprod are licensee options and stay
 #    off. kernel_min 5.10 covers the Android 12+ vendor kernels (5.10, 5.15).
 BTC_TARGETS[cortex-a55]="aarch64|cortex-a55|armv8.2-a|ASIMD|lp64|glibc|little|arm64|ARM Cortex-A55 64-bit (Allwinner A523 / A527 / T527)|5.10|--with-tune=cortex-a55"
+#    Cortex-A73 + A53 is the big/little pair of 2016-2018 phone SoCs; the
+#    Kryo 280 cores of the Snapdragon 835 (OnePlus 5 / 5T) are built on it.
+#    These are ARMv8.0: no LSE atomics, so nothing built for cortex-a55 runs
+#    here. crc is in every one of these cores; crypto is a licensee option
+#    and stays off. The two fixes are for errata of the A53. kernel_min 4.4
+#    covers the vendor kernels of these phones.
+BTC_TARGETS[cortex-a73]="aarch64|cortex-a73.cortex-a53|armv8-a+crc|ASIMD|lp64|glibc|little|arm64|ARM Cortex-A73 + A53 64-bit (Snapdragon 835 / OnePlus 5 and 5T)|4.4|--with-tune=cortex-a73.cortex-a53 --enable-fix-cortex-a53-835769 --enable-fix-cortex-a53-843419"
+#    The next two are ARMv8.2 with an A55 as the little core, so they also run
+#    what was built for cortex-a55. dotprod, fp16 and rcpc are in all cores of
+#    these SoCs.
+BTC_TARGETS[cortex-a77]="aarch64|cortex-a77|armv8.2-a+fp16+rcpc+dotprod|ASIMD|lp64|glibc|little|arm64|ARM Cortex-A77 + A55 64-bit (Snapdragon 865 / OnePlus 8 and 8 Pro)|4.19|--with-tune=cortex-a77"
+BTC_TARGETS[cortex-x1]="aarch64|cortex-x1|armv8.2-a+fp16+rcpc+dotprod|ASIMD|lp64|glibc|little|arm64|ARM Cortex-X1 + A55 64-bit (Google Tensor G1, G2 / Pixel 6 and 7)|5.10|--with-tune=cortex-x1"
 
 # --- Helper: list all registered targets ---
 # Table-driven iteration via printf+sort pipeline (POSIX-friendly; no for loop).
